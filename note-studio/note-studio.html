@@ -318,6 +318,21 @@
   }
   .btn-edit:disabled{opacity:.55; cursor:wait;}
 
+  /* AI status line: shown only when the browser-side AI fails.
+     It sits ABOVE the note, never inside #preview, so it can never
+     end up in the PDF. */
+  #aiStatus{
+    display:none; margin:12px 0; padding:11px 14px; border-radius:12px;
+    background:rgba(251,191,36,.14); border:1.5px solid rgba(251,191,36,.55); color:#fde68a;
+    font-size:13.5px; line-height:1.5;
+  }
+  #aiStatus .ai-status-row{display:flex; gap:10px; align-items:center; flex-wrap:wrap;}
+  #aiStatus .ai-status-msg{flex:1; min-width:200px;}
+  #aiStatus button{flex:none; border:none; border-radius:999px; padding:8px 16px; font-family:'Poppins'; font-size:13px; font-weight:700; cursor:pointer;}
+  #aiRetryBtn{background:linear-gradient(90deg,#f59e0b,#f97316); color:#fff;}
+  #aiRetryBtn:disabled{opacity:.55; cursor:wait;}
+  #aiStatusDismiss{background:rgba(255,255,255,.1); color:#e6ebff; padding:8px 12px !important;}
+
   .hidden-staging{position:absolute; left:-99999px; top:0; visibility:hidden;}
   .toast{
     display:none; position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:99;
@@ -330,7 +345,7 @@
   /* Print: only the pages, one A4 page each (fallback PDF route) */
   @media print{
     body{background:#fff;} header, .hero, .viewer-top, #ad-slot, #genStatus,
-    .zoom-bar, #viewerActions, #editBar, footer.site, .toast{display:none !important;}
+    .zoom-bar, #viewerActions, #editBar, #aiStatus, footer.site, .toast{display:none !important;}
     .page{box-shadow:none; max-width:none; width:100%; page-break-after:always; border-radius:0;}
   }
 </style>
@@ -447,6 +462,16 @@
         <div class="progress-label" id="progressLabel">Generating Notes (0%)…</div>
       </div>
       <div id="genStep">Topic bujha hochhe…</div>
+    </div>
+
+    <!-- AI status line: shown only when the browser-side AI fails.
+         It is OUTSIDE #preview, so it never goes into the PDF. -->
+    <div id="aiStatus">
+      <div class="ai-status-row">
+        <span class="ai-status-msg" id="aiStatusMsg"></span>
+        <button id="aiRetryBtn" type="button">Abar try koro</button>
+        <button id="aiStatusDismiss" type="button" aria-label="Close">✕</button>
+      </div>
     </div>
 
     <div class="zoom-bar" id="zoomBar">
@@ -953,7 +978,120 @@ const MAX_TOKENS_BY_FORMAT = { detailed: 6000, short: 2500, formula: 3000, mindm
 const MAX_OUTPUT_SECTIONS = { detailed: 12, short: 6, formula: 8, mindmap: 8 };
 const MAX_BLOCKS_PER_SECTION = 12;
 
+/* ---------- AI status line + retry (never inside the note / PDF) ----------
+   When the browser-side AI fails, the exact reason is shown in a small
+   dismissible line above the note, with an "Abar try koro" button that
+   re-runs the same AI step. Pollinations free tier allows 1 reply per
+   45s per IP, so the retry button is disabled with a countdown if the
+   last attempt was under 45s ago. */
+const AI_RETRY_GAP_MS = 45000;
+let lastAiAttemptAt = 0;       // timestamp of the last callBrowserAI attempt
+let lastAiFailure = null;      // { kind:"enrich"|"edit", reason, status, detail, context }
+let retryCountdownTimer = null;
+
+function aiFailureMessage(f){
+  if (f.reason === "ai_rate_limited")
+    return "AI enrichment hoyni \u2014 Pollinations bollo rate limit" + (f.status ? " (HTTP " + f.status + ")" : "") + ". Ektu pore 'Abar try koro' chaple abar chesta korbe.";
+  if (f.reason === "ai_bad_reply")
+    return "AI reply dilo kintu note-ta thik moto bujhte parini. 'Abar try koro' chaple abar chesta korbe.";
+  if (/abort|timeout/i.test(f.reason || ""))
+    return "AI reply dite deri korlo (timeout). 'Abar try koro' chaple abar chesta korbe.";
+  if (f.status)
+    return "AI enrichment hoyni \u2014 Pollinations theke HTTP " + f.status + " elo. Ektu pore 'Abar try koro' chaple abar chesta korbe.";
+  return "AI-er sathe connect hote parini (" + (f.reason || "network error") + "). Ektu pore 'Abar try koro' chaple abar chesta korbe.";
+}
+
+function showAiStatus(f){
+  lastAiFailure = f;
+  $("aiStatusMsg").textContent = aiFailureMessage(f);
+  $("aiStatus").style.display = "block";
+  updateRetryButton();
+}
+
+function hideAiStatus(){
+  $("aiStatus").style.display = "none";
+  lastAiFailure = null;
+  if (retryCountdownTimer){ clearInterval(retryCountdownTimer); retryCountdownTimer = null; }
+}
+
+function updateRetryButton(){
+  const btn = $("aiRetryBtn");
+  if (!lastAiFailure){ btn.disabled = true; return; }
+  const waitMs = AI_RETRY_GAP_MS - (Date.now() - lastAiAttemptAt);
+  if (waitMs > 0){
+    btn.disabled = true;
+    btn.textContent = Math.ceil(waitMs / 1000) + " s pore try koro";
+    if (retryCountdownTimer) clearInterval(retryCountdownTimer);
+    retryCountdownTimer = setInterval(() => {
+      const left = AI_RETRY_GAP_MS - (Date.now() - lastAiAttemptAt);
+      if (left <= 0){
+        clearInterval(retryCountdownTimer); retryCountdownTimer = null;
+        btn.disabled = false; btn.textContent = "Abar try koro";
+      } else {
+        btn.textContent = Math.ceil(left / 1000) + " s pore try koro";
+      }
+    }, 500);
+  } else {
+    btn.disabled = false;
+    btn.textContent = "Abar try koro";
+  }
+}
+
+/* Re-run the failed AI step with the same prompt the Worker built. */
+async function retryEnrichment(){
+  const f = lastAiFailure;
+  if (!f || !f.context) return;
+  const ctx = f.context;
+  hideAiStatus();
+  const ai = await callBrowserAI(ctx.aiPrompt.system, ctx.aiPrompt.user, ctx.format);
+  if (ai.ok){
+    const parsed = parseAiNote(ai.text, ctx.format);
+    if (parsed && noteHasTopicKeywords(parsed, ctx.cleanedTopic || "", ctx.researchTitle || "")){
+      parsed.classLabel = parsed.classLabel || ctx.baseNote.classLabel;
+      parsed.subject = parsed.subject || ctx.baseNote.subject;
+      mergeDiagramsIntoAiNote(parsed, ctx.baseNote);
+      await renderNote(parsed);
+      toast(`"${parsed.title}" \u2014 AI note ready!`);
+      return;
+    }
+    showAiStatus({ kind: "enrich", reason: "ai_bad_reply", status: 0, detail: "", context: ctx });
+    return;
+  }
+  showAiStatus({ kind: "enrich", reason: ai.error, status: ai.status || 0, detail: ai.detail || "", context: ctx });
+}
+
+async function retryEdit(){
+  const f = lastAiFailure;
+  if (!f || !f.context) return;
+  const ctx = f.context;
+  hideAiStatus();
+  const ai = await callBrowserAI(ctx.aiPrompt.system, ctx.aiPrompt.user, ctx.format);
+  if (ai.ok){
+    const edited = parseAiNote(ai.text, ctx.format);
+    if (edited && noteHasTopicKeywords(edited, ctx.cleanedTopic || "", ctx.researchTitle || "")){
+      edited.classLabel = edited.classLabel || currentNote.classLabel;
+      edited.subject = edited.subject || currentNote.subject;
+      mergeOldDiagrams(currentNote, edited);
+      await renderNote(edited);
+      toast("Edit hoye geche! Notun version upore dekhte pachho.");
+      return;
+    }
+    showAiStatus({ kind: "edit", reason: "ai_bad_reply", status: 0, detail: "", context: ctx });
+    return;
+  }
+  showAiStatus({ kind: "edit", reason: ai.error, status: ai.status || 0, detail: ai.detail || "", context: ctx });
+}
+
+$("aiRetryBtn").addEventListener("click", async () => {
+  const f = lastAiFailure;
+  if (!f || $("aiRetryBtn").disabled) return;
+  if (f.kind === "enrich") await retryEnrichment();
+  else if (f.kind === "edit") await retryEdit();
+});
+$("aiStatusDismiss").addEventListener("click", hideAiStatus);
+
 async function callBrowserAI(systemText, userText, format){
+  lastAiAttemptAt = Date.now(); // stamps the 45s retry gap
   const body = JSON.stringify({
     model: "openai",
     temperature: 0.4,
@@ -963,7 +1101,7 @@ async function callBrowserAI(systemText, userText, format){
       { role: "user", content: userText },
     ],
   });
-  let lastErr = "pollinations_failed";
+  let lastErr = "pollinations_failed", lastStatus = 0, lastDetail = "";
   for (let attempt = 0; attempt < 2; attempt++){
     try {
       const ctrl = new AbortController();
@@ -977,7 +1115,11 @@ async function callBrowserAI(systemText, userText, format){
         });
       } finally { clearTimeout(timer); }
       const t = await r.text();
-      if (/free limit reached|rate limit/i.test(t)) return { ok: false, error: "ai_rate_limited" };
+      /* Diagnosis: log the exact reply (status + first 200 chars) so a
+         silent failure can be explained instead of guessed. */
+      console.log("[Blink AI] Pollinations attempt " + (attempt + 1) + ": HTTP " + r.status + " \u2014 " + t.slice(0, 200));
+      lastStatus = r.status; lastDetail = t.slice(0, 200);
+      if (/free limit reached|rate limit/i.test(t)) return { ok: false, error: "ai_rate_limited", status: r.status, detail: lastDetail };
       if (!r.ok){ lastErr = "pollinations_" + r.status; continue; }
       // OpenAI-compatible JSON: { choices: [{ message: { content } }] }.
       // If the reply is plain text instead, use it as-is.
@@ -990,9 +1132,12 @@ async function callBrowserAI(systemText, userText, format){
       return { ok: true, text: content };
     } catch (e) {
       lastErr = String((e && e.message) || e);
+      lastDetail = lastErr.slice(0, 200);
+      console.log("[Blink AI] Pollinations attempt " + (attempt + 1) + " threw: " + lastErr);
     }
   }
-  return { ok: false, error: lastErr };
+  console.log("[Blink AI] Pollinations failed after 2 attempts: " + lastErr + (lastStatus ? " (HTTP " + lastStatus + ")" : ""));
+  return { ok: false, error: lastErr, status: lastStatus, detail: lastDetail };
 }
 
 /* Clean + validate the model's JSON (same rules the Worker used to apply). */
@@ -1160,6 +1305,7 @@ $("generateBtn").addEventListener("click", async () => {
     : `Generate Class ${selectedClass} ${selectedSubject} notes on ${prompt}.`;
   $("askSection").style.display = "none";
   $("preview").innerHTML = "";
+  hideAiStatus();
   startGenerationUI(false);
   try {
     const data = await callAPI({
@@ -1197,7 +1343,10 @@ $("generateBtn").addEventListener("click", async () => {
        with a valid, on-topic note, show that; otherwise show the
        research note — same content, just without the AI extras. */
     let shown = note;
+    let enrichFailure = null;
     if (data.aiPrompt) {
+      const ctx = { aiPrompt: data.aiPrompt, format: selectedFormat, baseNote: note,
+                    cleanedTopic: data.cleanedTopic || "", researchTitle: data.researchTitle || "" };
       const ai = await callBrowserAI(data.aiPrompt.system, data.aiPrompt.user, selectedFormat);
       if (ai.ok) {
         const parsed = parseAiNote(ai.text, selectedFormat);
@@ -1206,11 +1355,16 @@ $("generateBtn").addEventListener("click", async () => {
           parsed.subject = parsed.subject || note.subject;
           mergeDiagramsIntoAiNote(parsed, note);
           shown = parsed;
+        } else {
+          enrichFailure = { kind: "enrich", reason: "ai_bad_reply", status: 0, detail: "", context: ctx };
         }
+      } else {
+        enrichFailure = { kind: "enrich", reason: ai.error, status: ai.status || 0, detail: ai.detail || "", context: ctx };
       }
     }
     await finishGenerationUI();
     await renderNote(shown);
+    if (enrichFailure) showAiStatus(enrichFailure);
     toast(`"${shown.title}" — note ready!`);
   } catch (e) {
     // No backend (opened as a file / backend down) -> demo mode.
@@ -1244,16 +1398,20 @@ $("editBtn").addEventListener("click", async () => {
     });
     /* Browser-side AI edit: the Worker returned only the edit prompt. */
     if (data.error || !data.aiPrompt) throw new Error(data.error || "edit failed");
+    const editCtx = { aiPrompt: data.aiPrompt, format: selectedFormat,
+                      cleanedTopic: data.cleanedTopic || "", researchTitle: data.researchTitle || "" };
     const ai = await callBrowserAI(data.aiPrompt.system, data.aiPrompt.user, selectedFormat);
     if (!ai.ok) {
       await finishGenerationUI();
-      toast("Edit hoyni — ektu pore abar try koro.");
+      showAiStatus({ kind: "edit", reason: ai.error, status: ai.status || 0, detail: ai.detail || "", context: editCtx });
+      toast("Edit hoyni — karon-ta upore dekhano ache.");
       return;
     }
     const edited = parseAiNote(ai.text, selectedFormat);
     if (!edited || !noteHasTopicKeywords(edited, data.cleanedTopic || "", data.researchTitle || "")) {
       await finishGenerationUI();
-      toast("Edit-ta thik hoy ni — abar try koro.");
+      showAiStatus({ kind: "edit", reason: "ai_bad_reply", status: 0, detail: "", context: editCtx });
+      toast("Edit-ta thik hoy ni — karon-ta upore dekhano ache.");
       return;
     }
     edited.classLabel = edited.classLabel || currentNote.classLabel;
