@@ -20,12 +20,21 @@
      1. RESEARCH-FIRST: Wikipedia (search + extracts, no key) — real
         facts are fetched for the topic and put into the AI prompt, so
         the note is grounded in a real source instead of pure recall.
+        The topic is CLEANED first (exam words like JEE/NEET, "class
+        11/12", chapter numbers stripped) and the returned article title
+        is VALIDATED against the cleaned topic — a mismatch means
+        "topic not found", never a note from an unrelated article.
      2. AI: Pollinations keyless text API (GET text.pollinations.ai/<prompt>,
         no key). Prompted to return ONLY the note JSON.
      3. DIAGRAMS: the live BLINK diagram API
         (blink-diagram-api.blink-diagram.workers.dev) — real labelled
-        Wikimedia diagrams. If none is found, a Pollinations image is
-        used instead, clearly labelled AI-generated.
+        Wikimedia diagrams, but ONLY if the diagram actually matches the
+        cleaned topic (title check, no poster/photo). If none matches, a
+        diagram is GENERATED with the Pollinations image API (keyless,
+        verified live with a HEAD request first) and labelled AI-generated.
+        If that fails too, the section gets NO diagram — never a wrong one.
+        Diagram images use mix-blend-mode: multiply in the CSS so their
+        white background blends into the lined-paper page.
      4. FALLBACK: if the AI is busy / rate-limited, the note is built
         directly from the Wikipedia research (labelled as such) — the
         visitor still gets a real, accurate note.
@@ -101,6 +110,142 @@ function subjectSlug(name) {
   return "physics";
 }
 
+/* =====================================================================
+   TOPIC CLEANING + MATCHING — the wrong-note guard.
+   A visitor's prompt is casual ("Jee atomic structure", "Class 11
+   Physics ch 2 motion") — exam words and chapter numbers must not
+   reach Wikipedia / the diagram API, or the exam dominates the search
+   (the 2026-12-04 bug: "Jee atomic structure" returned a note about
+   the JEE Advanced exam). The cleaned topic is what gets researched;
+   the ORIGINAL prompt is still the note title.
+   ===================================================================== */
+const STOPWORDS = new Set([
+  "the", "of", "and", "for", "with", "from", "into", "that", "this",
+  "are", "was", "were", "is", "a", "an", "in", "on", "at", "to", "by",
+  "or", "as", "it", "its", "be", "via", "per", "some", "such",
+]);
+
+/* Words that carry no meaning in a diagram/file title. */
+const GENERIC_TITLE_WORDS = new Set([
+  "diagram", "file", "svg", "png", "jpg", "jpeg", "image", "figure",
+  "illustration", "labelled", "labeled", "en",
+]);
+
+/* Generic descriptors that may sit next to the real subject word in a
+   diagram title ("Schematic-atom", "Atomic model"). */
+const GENERIC_DESCRIPTORS = new Set([
+  "schematic", "diagram", "illustration", "labelled", "labeled", "simple",
+  "basic", "general", "overview", "figure", "image", "chart", "ideal",
+  "model", "map", "drawing", "sketch", "en",
+]);
+
+/* A title containing one of these is a poster/photo, not a diagram. */
+const POSTER_WORDS = new Set([
+  "poster", "photograph", "photo", "portrait", "painting", "dpla",
+]);
+
+const EXAM_CONTEXT_PHRASES = [
+  "jee advanced", "jee main", "jee-advanced", "jee-main",
+  "jee", "neet", "aiims", "wbchse", "cbse", "icse", "isc",
+  "board", "boards",
+  "class 12", "class 11", "class-12", "class-11", "class xii", "class xi",
+];
+
+function cleanTopic(raw) {
+  let s = " " + String(raw || "").toLowerCase() + " ";
+  s = s.replace(/\b(ch|chapter|unit)\s*\.?\s*-?\s*\d+\b/g, " ");
+  for (const w of EXAM_CONTEXT_PHRASES) s = s.split(w).join(" ");
+  return s.replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function normWord(w) {
+  let s = String(w || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (s.length >= 5 && s.endsWith("s") && !s.endsWith("ss") && !s.endsWith("us") && !s.endsWith("is")) {
+    s = s.slice(0, -1);
+  }
+  return s;
+}
+
+/* Meaningful words of a text: length >= 4, no stopwords, no generic
+   file-title words. Used for both topic and title sides. */
+function meaningfulWords(text) {
+  return String(text || "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .map(normWord)
+    .filter((w) => w.length >= 4 && !STOPWORDS.has(w) && !GENERIC_TITLE_WORDS.has(w));
+}
+
+/* Two words match if identical, or one is a prefix of the other
+   (stem-like: atom/atomic, structure/structural), min 4 chars. */
+function wordsMatch(a, b) {
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
+  return false;
+}
+
+function normPhrase(s) {
+  return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/* Loose check (Wikipedia): the title shares at least one meaningful
+   word with the topic. */
+function titleMatchesTopic(title, topicWords) {
+  const tWords = meaningfulWords(title);
+  return topicWords.some((tw) => tWords.some((xw) => wordsMatch(tw, xw)));
+}
+
+/* Strict check (diagrams): the candidate shares >= 2 meaningful words
+   with the topic, or is a phrase-substring of the topic (or vice versa,
+   e.g. "Atom" inside "atomic structure", "heart" inside "human heart"). */
+function strictTopicMatch(candidate, topicWords, topicNorm) {
+  const cWords = meaningfulWords(candidate);
+  let shared = 0;
+  for (const tw of topicWords) {
+    if (cWords.some((cw) => wordsMatch(tw, cw))) shared++;
+  }
+  if (shared >= 2) return true;
+  const cn = normPhrase(candidate);
+  if (cn && topicNorm && (topicNorm.includes(cn) || cn.includes(topicNorm))) return true;
+  return false;
+}
+
+/* Real-diagram check: strict match, OR a single shared word whose
+   neighbours are all generic descriptors ("Schematic-atom" for atomic
+   structure). A title that only shares a generic word (e.g. "motion"
+   in a projectile-motion file for a straight-line-motion note) fails. */
+function realDiagramMatches(title, topicWords, topicNorm) {
+  const tWords = meaningfulWords(title);
+  let shared = 0;
+  for (const tw of topicWords) {
+    if (tWords.some((xw) => wordsMatch(tw, xw))) shared++;
+  }
+  if (shared >= 2) return true;
+  const cn = normPhrase(title);
+  if (cn && topicNorm && (topicNorm.includes(cn) || cn.includes(topicNorm))) return true;
+  if (
+    shared === 1 &&
+    tWords.every((w) => topicWords.some((tw) => wordsMatch(tw, w)) || GENERIC_DESCRIPTORS.has(w))
+  ) return true;
+  return false;
+}
+
+function looksLikePosterOrPhoto(title) {
+  const t = " " + normPhrase(title) + " ";
+  if (/\bpage\s*\d+\b/.test(t)) return true;
+  return meaningfulWords(title).some((w) => POSTER_WORDS.has(w));
+}
+
+/* "File:Schematic-atom en.svg" -> "Schematic atom" (a caption that says
+   what the diagram actually shows). */
+function cleanFileTitle(title) {
+  let t = String(title || "").replace(/^File:/i, "").replace(/\.(svg|png|jpg|jpeg)$/i, "");
+  t = t.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  t = t.replace(/\s+en$/i, "");
+  return t.slice(0, 120);
+}
+
+
 async function fetchWithTimeout(url, ms, opts = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
@@ -115,34 +260,48 @@ async function fetchWithTimeout(url, ms, opts = {}) {
    RESEARCH-FIRST — Wikipedia (no key)
    ===================================================================== */
 async function researchTopic(topic, subject) {
-  try {
-    const q = encodeURIComponent(topic + " " + subject);
-    const sRes = await fetchWithTimeout(
-      `${WIKI_API}?action=query&list=search&srsearch=${q}&srlimit=3&format=json`,
-      8000,
-      { headers: WIKI_UA }
-    );
-    if (!sRes.ok) return null;
-    const sData = await sRes.json();
-    const hits = (sData.query && sData.query.search) || [];
-    if (!hits.length) return null;
-    const title = hits[0].title;
-
-    const eRes = await fetchWithTimeout(
-      `${WIKI_API}?action=query&prop=extracts&explaintext=1&exsectionformat=plain&titles=${encodeURIComponent(title)}&format=json`,
-      8000,
-      { headers: WIKI_UA }
-    );
-    if (!eRes.ok) return null;
-    const eData = await eRes.json();
-    const pages = (eData.query && eData.query.pages) || {};
-    const page = Object.values(pages)[0];
-    const extract = (page && page.extract) || "";
-    if (!extract.trim()) return null;
-    return { title, extract: extract.slice(0, 9000) };
-  } catch {
-    return null;
+  const cleaned = cleanTopic(topic);
+  const topicWords = meaningfulWords(cleaned);
+  if (!cleaned || !topicWords.length) return { notFound: true };
+  /* Attempt 1: cleaned topic + subject. Attempt 2 (retry once): cleaned
+     topic words only, no subject suffix. Only the TOP hit is validated —
+     a mismatch means the search went to the wrong article, so retry
+     simpler instead of taking a lower hit. */
+  const queries = [cleaned + " " + subject, cleaned];
+  let searchedOk = false;
+  for (const q of queries) {
+    try {
+      const sRes = await fetchWithTimeout(
+        `${WIKI_API}?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=3&format=json`,
+        8000,
+        { headers: WIKI_UA }
+      );
+      if (!sRes.ok) continue;
+      searchedOk = true;
+      const sData = await sRes.json();
+      const hits = (sData.query && sData.query.search) || [];
+      if (!hits.length) continue;
+      const title = hits[0].title;
+      if (!titleMatchesTopic(title, topicWords)) continue;
+      const eRes = await fetchWithTimeout(
+        `${WIKI_API}?action=query&prop=extracts&explaintext=1&exsectionformat=plain&titles=${encodeURIComponent(title)}&format=json`,
+        8000,
+        { headers: WIKI_UA }
+      );
+      if (!eRes.ok) continue;
+      const eData = await eRes.json();
+      const pages = (eData.query && eData.query.pages) || {};
+      const page = Object.values(pages)[0];
+      const extract = (page && page.extract) || "";
+      if (!extract.trim()) continue;
+      return { title, extract: extract.slice(0, 9000) };
+    } catch {
+      continue;
+    }
   }
+  /* Searched fine but nothing matched the topic: the topic was not found.
+     If Wikipedia itself never answered, return null (network failure). */
+  return searchedOk ? { notFound: true } : null;
 }
 
 /* =====================================================================
@@ -299,7 +458,7 @@ function parseNote(text, kind) {
 /* =====================================================================
    DIAGRAMS — live BLINK diagram API (real labelled diagrams)
    ===================================================================== */
-async function fetchDiagram(topic) {
+async function fetchDiagram(topic, cleanedTopic) {
   if (!topic) return null;
   try {
     const r = await fetchWithTimeout(
@@ -310,29 +469,77 @@ async function fetchDiagram(topic) {
     const d = await r.json();
     if (!d.found || !d.best) return null;
     const b = d.best;
+    const title = b.title || "";
+    /* Guard: the returned file must actually be about the note's topic,
+       and must be a diagram — not a poster/photo. A shared generic word
+       (e.g. "motion" in a projectile-motion file for a straight-line
+       note) is NOT a match. */
+    if (cleanedTopic) {
+      const topicWords = meaningfulWords(cleanedTopic);
+      const topicNorm = normPhrase(cleanedTopic);
+      if (!realDiagramMatches(title, topicWords, topicNorm)) return null;
+    }
+    if (looksLikePosterOrPhoto(title)) return null;
     return {
       url: b.thumb_url || b.image_url,
       page: b.page_url || null,
-      credit: (b.title ? b.title.replace(/^File:/, "") : "Wikimedia Commons") +
-        (b.licence ? " (" + b.licence + ")" : ""),
+      credit: cleanFileTitle(title) + (b.licence ? " (" + b.licence + ")" : ""),
       ai: false,
+      title,
     };
   } catch {
     return null;
   }
 }
 
-function aiDiagram(topic) {
+/* Generated diagram (Pollinations image API, keyless). The generator
+   cannot return a true transparent PNG — the image has a plain white
+   background, which the CSS blends into the paper with
+   mix-blend-mode: multiply. The URL is verified live (GET) before it
+   is attached: if Pollinations is rate-limited, no diagram is attached. */
+function generatedDiagramUrl(topic) {
+  return (
+    "https://image.pollinations.ai/prompt/" +
+    encodeURIComponent(
+      "clean labelled educational diagram of " + topic +
+      ", textbook style, black lines on plain white background, neat labels, no watermark"
+    ) +
+    "?width=960&height=720&nologo=true&model=flux"
+  );
+}
+
+async function verifyImageUrl(url) {
+  /* GET (not HEAD): a HEAD can answer 200 from the edge while the real
+     image GET fails, so verify the same path the visitor's browser will
+     use. Read only the headers, then cancel the body — the image is
+     cached by then, so the visitor's load is fast. */
+  try {
+    const r = await fetchWithTimeout(url, 20000, { method: "GET" });
+    const ct = (r.headers.get("content-type") || "").toLowerCase();
+    const ok = r.ok && ct.startsWith("image/");
+    try { if (r.body) await r.body.cancel(); } catch { /* ignore */ }
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function generatedDiagram(topic) {
+  const url = generatedDiagramUrl(topic);
+  let ok = await verifyImageUrl(url);
+  if (!ok) {
+    /* Transient 402/503s are common on the free tier — one retry after
+       a short pause (the API itself asks for Retry-After: 10). */
+    await new Promise((r) => setTimeout(r, 6000));
+    ok = await verifyImageUrl(url);
+  }
+  if (!ok) return null;
   return {
-    url:
-      "https://image.pollinations.ai/prompt/" +
-      encodeURIComponent(
-        "clear labelled educational diagram, " + topic + ", textbook style, white background, neat labels"
-      ) +
-      "?width=960&height=720&nologo=true",
+    url,
     page: null,
     credit: "AI-generated diagram (Pollinations)",
     ai: true,
+    title: "",
   };
 }
 
@@ -347,7 +554,9 @@ const GENERIC_HEADINGS = new Set([
   "quick revision", "mone rakhar moto point",
 ]);
 
-async function attachDiagrams(note, defaultTopic) {
+async function attachDiagrams(note, defaultTopic, cleanedTopic) {
+  const topicWords = meaningfulWords(cleanedTopic || "");
+  const topicNorm = normPhrase(cleanedTopic || "");
   let used = 0;
   const seenTopics = new Set();
   const jobs = [];
@@ -363,18 +572,32 @@ async function attachDiagrams(note, defaultTopic) {
       }
     }
     if (!topic) return;
+    /* Guard: the section's diagram topic must relate to the note's
+       cleaned topic. "Projectile motion" for a straight-line-motion
+       note does not — fall back to the note's own topic. */
+    if (cleanedTopic && !strictTopicMatch(topic, topicWords, topicNorm)) {
+      topic = cleanedTopic;
+    }
     const key = topic.toLowerCase();
     if (seenTopics.has(key)) return;
     seenTopics.add(key);
     used++;
     jobs.push(
       (async () => {
-        const real = await fetchDiagram(topic);
-        const d = real || aiDiagram(topic);
+        const real = await fetchDiagram(topic, cleanedTopic);
+        let d = real;
+        let caption;
+        if (d) {
+          caption = "Diagram: " + topic;
+        } else {
+          d = await generatedDiagram(topic);
+          caption = d ? "AI-generated diagram: " + topic : null;
+        }
+        if (!d) return; /* never a wrong diagram — no diagram is better */
         sec.blocks.push({
           type: "diagram",
           url: d.url,
-          caption: topic,
+          caption,
           credit: d.credit,
           ai: d.ai,
           page: d.page,
@@ -569,7 +792,7 @@ async function handleGenerate(request) {
         note.classLabel = note.classLabel || ("Class " + cls);
         note.subject = note.subject || subject;
         mergeOldDiagrams(previousNote, note);
-        await attachDiagrams(note);
+        await attachDiagrams(note, null, cleanTopic(previousNote.title || ""));
         return jsonResponse({ note });
       }
     }
@@ -578,6 +801,16 @@ async function handleGenerate(request) {
 
   /* --- Generate mode: research first, then AI --- */
   const research = await researchTopic(topic, subject);
+  if (research && research.notFound) {
+    /* No Wikipedia article matches the topic — say so plainly instead
+       of building a note from an unrelated article. HTTP 200 (not 404):
+       the frontend throws on non-OK and would fall into demo mode. */
+    return jsonResponse({
+      error: "topic_not_found",
+      message: "Ei topic-ta khuje pelam na — aro porishkar kore topic likho (jemon 'Atomic Structure' ba 'Motion in a Straight Line').",
+    });
+  }
+  const cleanedTopic = cleanTopic(topic);
   const { system, user } = buildPrompt({ cls, subject, prompt, format, research, previousNote: null, editInstruction: "" });
   const out = await callPollinations(system, user, format);
 
@@ -587,7 +820,7 @@ async function handleGenerate(request) {
       note.classLabel = note.classLabel || ("Class " + cls);
       note.subject = note.subject || subject;
       if (research) note.researchSource = "Wikipedia: " + research.title;
-      await attachDiagrams(note);
+      await attachDiagrams(note, null, cleanedTopic);
       return jsonResponse({ note });
     }
   }
@@ -601,7 +834,7 @@ async function handleGenerate(request) {
       research,
       kind: format,
     });
-    await attachDiagrams(note, research.title);
+    await attachDiagrams(note, research.title, cleanedTopic);
     return jsonResponse({ note, aiUnavailable: true });
   }
 

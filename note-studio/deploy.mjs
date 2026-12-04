@@ -73,14 +73,11 @@ function readExecuteResult(file) {
 // --- Phase 0: stage the public files ------------------------------------------
 console.log("== Phase 0: staging public files ==");
 fs.rmSync(PUBLIC_DIR, { recursive: true, force: true });
-fs.mkdirSync(path.join(PUBLIC_DIR, "assets", "covers"), { recursive: true });
+fs.mkdirSync(path.join(PUBLIC_DIR, "assets"), { recursive: true });
 fs.copyFileSync(path.join(ROOT, "note-studio.html"), path.join(PUBLIC_DIR, "index.html"));
 fs.copyFileSync(path.join(ROOT, "note-studio.html"), path.join(PUBLIC_DIR, "note-studio.html"));
 fs.copyFileSync(path.join(ROOT, "sample.html"), path.join(PUBLIC_DIR, "sample.html"));
 fs.copyFileSync(path.join(ROOT, "assets", "template.jpg"), path.join(PUBLIC_DIR, "assets", "template.jpg"));
-for (const cover of ["cover-physics.jpg", "cover-chemistry.jpg", "cover-maths.jpg", "cover-biology.jpg"]) {
-  fs.copyFileSync(path.join(ROOT, "assets", "covers", cover), path.join(PUBLIC_DIR, "assets", "covers", cover));
-}
 console.log("  staged:", listFiles(PUBLIC_DIR).map((f) => f.rel).join(", "));
 
 // --- Phase 1: manifest -------------------------------------------------------

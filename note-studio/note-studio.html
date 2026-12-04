@@ -242,16 +242,16 @@
   }
   table.blk-table th{background:rgba(29,111,184,.14); color:var(--blue-dark);}
 
-  /* --- Diagram blocks (real labelled diagrams / AI fallback) --- */
-  .blk-diagram{margin:10px 0; text-align:center;}
-  .blk-diagram img{max-width:100%; border-radius:10px; border:1.5px solid #cfe0ef; background:#fff;}
-  .blk-diagram figcaption{font-size:.85em; color:#5a7186; margin-top:4px; font-weight:700;}
+  /* --- Diagram blocks (real labelled diagrams / AI fallback) ---
+     Generated diagrams have a plain white background (the generator
+     cannot return a true transparent PNG), so mix-blend-mode: multiply
+     blends the white into the lined-paper page — it LOOKS transparent.
+     Real diagrams are SVGs/PNGs on white too, so the same rule applies. */
+  .blk-diagram{margin:16px auto; text-align:center; max-width:100%;}
+  .blk-diagram img{display:block; margin:0 auto; max-width:100%; border-radius:10px; border:1.5px solid #cfe0ef; background:#fff; mix-blend-mode:multiply;}
+  .blk-diagram figcaption{font-size:.85em; color:#5a7186; margin-top:6px; font-weight:700;}
   .blk-diagram-credit{font-size:.72em; color:#8aa0b5;}
   .blk-diagram-ai{display:inline-block; font-size:.72em; color:#a855f7; border:1px solid rgba(168,85,247,.5); border-radius:999px; padding:1px 8px; margin-top:3px;}
-
-  /* --- Cover page (page 1 of every note) --- */
-  .page.cover-page{background:#fff;}
-  .page.cover-page img{width:100%; height:100%; object-fit:contain; display:block;}
 
   /* --- Mind map view --- */
   #preview.is-mindmap .sec-heading{font-size:1.35em; background:linear-gradient(90deg,#0ea5e9,#a855f7); padding:6px 20px 8px;}
@@ -465,7 +465,7 @@
    Blink Note-Studio — front-end logic (v1, keyless)
    Flow: visitor prompt -> POST /api/generate (keyless backend:
          Wikipedia research + Pollinations + live diagram API)
-         -> structured note JSON -> cover + pages in the white PDF viewer
+         -> structured note JSON -> template pages in the white PDF viewer
          -> Download PDF / Share / casual edits.
    While generating: the AD SLOT (#ad-slot) is shown at the top of the
    viewer with a fake progress bar. When the note is ready, the ad and
@@ -542,13 +542,6 @@ let selectedFormat = "detailed";
 let currentNote = null;      // the note JSON currently shown
 let demoMode = false;        // true when backend is unavailable
 
-/* Subject cover pages (page 1 of every note) */
-const COVERS = {
-  Physics: "assets/covers/cover-physics.jpg",
-  Chemistry: "assets/covers/cover-chemistry.jpg",
-  Maths: "assets/covers/cover-maths.jpg",
-  Biology: "assets/covers/cover-biology.jpg"
-};
 const escAttr = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 const $ = id => document.getElementById(id);
@@ -695,7 +688,7 @@ function blockToElement(block){
         (block.solution ? `<div class="ex-sol"><b>Solution:</b> ${block.solution}</div>` : "") + `</div>`; break;
     case "diagram": {
       const fig = document.createElement("figure"); fig.className = "blk-diagram";
-      fig.innerHTML = `<img src="${escAttr(block.url)}" alt="${escAttr(block.caption || "Diagram")}" loading="lazy" referrerpolicy="no-referrer">` +
+      fig.innerHTML = `<img src="${escAttr(block.url)}" alt="${escAttr(block.caption || "Diagram")}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()">` +
         (block.caption ? `<figcaption>${block.caption}</figcaption>` : "") +
         (block.credit ? `<div class="blk-diagram-credit">Source: ${block.credit}</div>` : "") +
         (block.ai ? `<div class="blk-diagram-ai">AI-generated image</div>` : "");
@@ -721,18 +714,6 @@ function blockToElement(block){
   return wrap;
 }
 
-/* Cover page (page 1): the subject's cover image, full page. */
-function addCoverPage(preview, subject){
-  const src = COVERS[subject] || COVERS.Physics;
-  const p = document.createElement("div");
-  p.className = "page cover-page";
-  const img = document.createElement("img");
-  img.src = src; img.alt = "BLINK cover";
-  img.onerror = () => p.remove();
-  p.appendChild(img);
-  preview.appendChild(p);
-}
-
 /* Render the full note: build blocks in a hidden staging area (same width
    as a page), render KaTeX, then flow blocks into pages that fit. */
 function renderNote(note){
@@ -741,8 +722,8 @@ function renderNote(note){
   preview.innerHTML = "";
   preview.classList.toggle("is-mindmap", note.kind === "mindmap");
 
-  // Page 1 is the subject cover (notes only — PYQ sheets are formal).
-  if (note.kind !== "pyq") addCoverPage(preview, note.subject || selectedSubject);
+  // No cover page: page 1 is the first template page, with the note
+  // title + subject/class as its heading (added to staging below).
 
   // Staging area with the same inner width as a real page
   const staging = document.createElement("div");
@@ -794,7 +775,7 @@ function renderNote(note){
   // Paginate: move blocks into pages until each page is full
   const pageHeightRatio = 1130 / 800;               // template aspect
   const innerHeight = pageW * pageHeightRatio * (1 - 0.095 - 0.07); // top/bottom insets
-  let page = newPage(preview, preview.children.length + 1); // after the cover
+  let page = newPage(preview, preview.children.length + 1); // page 1 is the first template page (no cover page)
   let inner = page.querySelector(".page-inner");
   let used = 0;
   [...staging.children].forEach(node => {
@@ -961,6 +942,11 @@ $("generateBtn").addEventListener("click", async () => {
     if (data.error === "pyq_not_uploaded") {
       renderEmpty(data.message || "PYQ data not uploaded yet for this chapter.");
       toast("PYQ data not uploaded yet for this chapter.");
+      return;
+    }
+    if (data.error === "topic_not_found") {
+      renderEmpty(data.message || "Ei topic-ta khuje pelam na — aro porishkar kore topic likho.");
+      toast("Topic khuje pelam na.");
       return;
     }
     if (data.error || !data.note) {
