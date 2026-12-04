@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BLINK Sample Note — Photoelectric Effect</title>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<style>
+  :root{ --navy:#16324f; --blue:#1d6fb8; --blue-dark:#0f4c81; --pink:#e75480; --red:#d92b2b; --green:#1e7d46; }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:'Poppins',sans-serif; background:#eef4fa; color:var(--navy); padding:22px 12px 40px;}
+  .sample-head{max-width:760px; margin:0 auto 18px; text-align:center;}
+  .sample-head h1{font-size:20px;}
+  .sample-head p{font-size:13px; color:#5a7186; margin-top:4px;}
+  .page{
+    position:relative; width:100%; max-width:760px; aspect-ratio:800/1130; margin:0 auto 22px;
+    background-image:url('assets/template.jpg'); background-size:100% 100%; background-repeat:no-repeat;
+    border-radius:6px; box-shadow:0 6px 24px rgba(22,50,79,.22); overflow:hidden;
+  }
+  .page-inner{
+    position:absolute; left:6.5%; right:6.5%; top:9.5%; bottom:7%; overflow:hidden;
+    font-family:'Caveat',cursive; color:var(--navy);
+    font-size:clamp(15px, 2.6vw, 21px); line-height:1.32; font-weight:600;
+  }
+  .page-num{position:absolute; right:4.5%; bottom:2.2%; font-family:'Poppins'; font-size:11px; color:#456; font-weight:600;}
+  .note-title{font-size:1.65em; font-weight:700; text-align:center; color:var(--blue-dark); line-height:1.15;}
+  .note-subtitle{text-align:center; font-size:.95em; color:var(--pink); font-weight:700; margin-bottom:10px;}
+  .sec-heading{display:inline-block; background:var(--blue); color:#fff; font-weight:700; font-size:1.12em; padding:2px 16px 4px; border-radius:999px; margin:12px 0 6px;}
+  .blk-para{margin:3px 0;}
+  ul.blk-bullets{list-style:none; margin:3px 0 6px;}
+  ul.blk-bullets li{position:relative; padding-left:18px; margin:2px 0;}
+  ul.blk-bullets li::before{content:''; position:absolute; left:2px; top:.52em; width:8px; height:8px; background:var(--red); border-radius:2px;}
+  .formula-box{border:2.5px solid var(--red); border-radius:10px; padding:8px 12px; margin:8px auto; text-align:center; background:rgba(255,255,255,.55); width:fit-content; max-width:100%;}
+  .formula-caption{text-align:center; font-size:.85em; color:#5a7186; margin-top:-4px; margin-bottom:6px;}
+  .note-box{border:2px solid var(--green); background:rgba(46,160,90,.10); border-radius:10px; padding:7px 12px; margin:8px 0;}
+  .note-box .box-label{color:var(--green); font-weight:700;}
+  .trick-box{border:2px solid var(--pink); background:rgba(231,84,128,.09); border-radius:10px; padding:7px 12px; margin:8px 0;}
+  .trick-box .box-label{color:var(--pink); font-weight:700;}
+  .mistake-box{border:2px solid var(--red); background:rgba(217,43,43,.07); border-radius:10px; padding:7px 12px; margin:8px 0;}
+  .mistake-box .box-label{color:var(--red); font-weight:700;}
+  .example-box{border:2px dashed var(--blue); border-radius:10px; padding:7px 12px; margin:8px 0; background:rgba(29,111,184,.05);}
+  .example-box .ex-title{color:var(--blue-dark); font-weight:700;}
+  table.blk-table{border-collapse:collapse; width:100%; margin:8px 0; font-size:.92em;}
+  table.blk-table th, table.blk-table td{border:1.6px solid var(--blue); padding:3px 8px; text-align:left;}
+  table.blk-table th{background:rgba(29,111,184,.14); color:var(--blue-dark);}
+  @media print{ body{background:#fff; padding:0;} .sample-head{display:none;} .page{box-shadow:none; page-break-after:always; border-radius:0;} }
+</style>
+</head>
+<body>
+
+<div class="sample-head">
+  <h1>BLINK — Sample AI-Generated Note</h1>
+  <p>Ei sample ta dekhlei bujhbe asol feature-e note gulo dekhte kemon hobe. Topic: <b>Photoelectric Effect</b> (Class 12 Physics). No cover page — soja template page theke suru.</p>
+</div>
+
+<!-- ================= PAGE 1 ================= -->
+<div class="page">
+  <div class="page-inner">
+    <div class="note-title">Photoelectric Effect</div>
+    <div class="note-subtitle">Class 12 • Physics • BLINK Notes</div>
+
+    <div><span class="sec-heading">1. Ki Hoy Ekhane? (The Phenomenon)</span></div>
+    <div class="blk-para">Jokhon upojukto frequency-r alo (UV light) kono metal surface-e pore, tokhon surface theke songe songe electron beriye ashe. Etai holo <b>Photoelectric Effect</b>. Hertz 1887 sale eta prothom lokkho koren.</div>
+    <ul class="blk-bullets">
+      <li>Electron beronor bepar ta <b>instantaneous</b> — kono time lag nei, alo porar songe songei hoy.</li>
+      <li>Ekta minimum frequency-r niche jotoi bright alo dao, ektao electron berobe na.</li>
+      <li>Frequency barale berono electron-er energy bare; brightness (intensity) barale electron-er <b>songkha</b> bare, energy na.</li>
+    </ul>
+    <div class="note-box"><span class="box-label">NOTE: </span>Wave theory diye eta explain kora jay na — tai Einstein bollo alo asole chhoto chhoto packet (photon) diye toiri. Etar jonyoi tini Nobel Prize pan (1921).</div>
+
+    <div><span class="sec-heading">2. Einstein's Photoelectric Equation</span></div>
+    <div class="blk-para">Ekta photon-er puro energy $h\nu$ metal-e dhoke. Tar ek ongsho electron-ke ber korte khoroch hoy (work function $\phi_0$), baki ongsho electron-er kinetic energy hoye jay.</div>
+    <div class="formula-box">$$h\nu = \phi_0 + K_{\max} \qquad \text{and} \qquad K_{\max} = h\nu - \phi_0 = h(\nu - \nu_0)$$</div>
+    <div class="formula-caption">Einstein's photoelectric equation</div>
+    <ul class="blk-bullets">
+      <li>$h$ = Planck's constant = $6.63 \times 10^{-34}$ J·s</li>
+      <li>$\nu_0$ = threshold frequency — er niche emission hobei na, jotoi intensity hok.</li>
+      <li>$\phi_0 = h\nu_0$ = work function (metal-er upor depend kore).</li>
+    </ul>
+    <div class="formula-box">$$K_{\max} = eV_0 \qquad \text{and} \qquad \lambda_0 = \dfrac{hc}{\phi_0}$$</div>
+    <div class="formula-caption">$V_0$ = stopping potential, $\lambda_0$ = threshold wavelength</div>
+    <div class="trick-box"><span class="box-label">TRICK: </span>Shortcut: photon energy eV-te ber korte chaile $E = \dfrac{1240}{\lambda \text{ (nm)}}$ eV use koro. 400 nm alo mane $1240/400 = 3.1$ eV. Numerical-e khub kaj dey!</div>
+  </div>
+  <div class="page-num">1</div>
+</div>
+
+<!-- ================= PAGE 2 ================= -->
+<div class="page">
+  <div class="page-inner">
+    <div><span class="sec-heading">3. Worked Example</span></div>
+    <div class="example-box"><span class="ex-title">Example: </span>Ekta metal-er work function 2.14 eV. Tar upor 400 nm wavelength-er alo porle berono electron-er maximum kinetic energy koto? Stopping potential-i ba koto?
+      <div><b>Solution:</b> Photon energy $E = \dfrac{1240}{400} = 3.10$ eV. Tai $K_{\max} = E - \phi_0 = 3.10 - 2.14 = 0.96$ eV. Stopping potential $V_0 = 0.96$ V (karon $K_{\max} = eV_0$).</div>
+    </div>
+
+    <div><span class="sec-heading">4. Mone Rakhar Moto Point</span></div>
+    <table class="blk-table">
+      <tr><th>Jeta barano holo</th><th>Electron-er songkha</th><th>$K_{\max}$</th></tr>
+      <tr><td>Intensity ↑</td><td>Bare ↑</td><td>Ek-i thake</td></tr>
+      <tr><td>Frequency ↑</td><td>Ek-i thake</td><td>Bare ↑</td></tr>
+    </table>
+    <div class="mistake-box"><span class="box-label">COMMON MISTAKES: </span>
+      <div>• Intensity barale electron-er energy bare — BHUL! Intensity mane photon-er songkha, energy na.</div>
+      <div>• Threshold frequency-r niche onek khon alo rekhe dile electron berobe — BHUL! Ekta photon-e ekta electron; energy kom hole kokhonoi berobe na.</div>
+      <div>• $K_{\max}$ ar total energy guliye fela — $K_{\max}$ sudhu sobcheye druto electron-er.</div>
+    </div>
+    <div class="note-box"><span class="box-label">QUICK REVISION: </span>Photon energy $E = h\nu$ • Emission sudhu $\nu \geq \nu_0$ hole • $K_{\max}$ frequency-r sathe linear-e bare • Intensity = photon-er songkha.</div>
+  </div>
+  <div class="page-num">2</div>
+</div>
+
+<script>
+  renderMathInElement(document.body, {
+    delimiters: [
+      { left: "$$", right: "$$", display: true },
+      { left: "$", right: "$", display: false }
+    ],
+    throwOnError: false
+  });
+</script>
+</body>
+</html>

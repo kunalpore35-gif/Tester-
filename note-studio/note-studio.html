@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Blink Note-Studio — Get Study Notes From Any Topic. Instantly. Free.</title>
+
+<!-- Handwritten font used in BLINK notes -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+<!-- KaTeX: proper maths rendering (stacked fractions, never slash-division) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+
+<!-- PDF export (client-side, from the rendered pages) -->
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+
+<style>
+  :root{
+    --navy:#16324f; --blue:#1d6fb8; --blue-dark:#0f4c81;
+    --pink:#e75480; --red:#d92b2b; --green:#1e7d46;
+    --page-maxw:760px; /* changed by the zoom buttons */
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    font-family:'Poppins',sans-serif; color:#eef2ff; min-height:100vh;
+    background:
+      radial-gradient(900px 500px at 85% -5%, rgba(124,58,237,.35), transparent 60%),
+      radial-gradient(700px 420px at 8% 12%, rgba(37,99,235,.30), transparent 60%),
+      linear-gradient(180deg,#0a0f24 0%, #101736 55%, #0a0f24 100%);
+    background-attachment:fixed;
+  }
+
+  /* ---------- Header ---------- */
+  header{
+    display:flex; align-items:center; gap:10px; padding:14px 18px;
+    position:sticky; top:0; z-index:50;
+    background:rgba(10,15,36,.82); backdrop-filter:blur(10px);
+    border-bottom:1px solid rgba(255,255,255,.08);
+  }
+  header .logo-mark{
+    width:34px; height:34px; border-radius:9px; display:flex; align-items:center; justify-content:center;
+    background:linear-gradient(135deg,#2563eb,#7c3aed); color:#fff; font-weight:800; font-size:19px;
+    box-shadow:0 4px 14px rgba(59,80,246,.5);
+  }
+  header .logo-text{font-size:19px; font-weight:700; color:#fff; letter-spacing:.2px;}
+  header .burger{margin-left:auto; background:none; border:none; color:#dbe4ff; font-size:22px; cursor:pointer; padding:4px 6px;}
+
+  .wrap{max-width:880px; margin:0 auto; padding:10px 14px 70px;}
+
+  /* ---------- Hero / ask screen ---------- */
+  .hero{text-align:center; padding:26px 4px 8px;}
+  .ai-pill{
+    display:inline-block; font-size:12px; font-weight:600; color:#cdd8ff;
+    border:1px solid rgba(255,255,255,.25); background:rgba(255,255,255,.06);
+    padding:5px 14px; border-radius:999px; margin-bottom:16px;
+  }
+  .hero h1{font-size:clamp(30px,6.2vw,46px); line-height:1.16; font-weight:800; color:#fff;}
+  .hero h1 .grad{
+    background:linear-gradient(90deg,#38bdf8,#818cf8,#e879f9);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+  }
+  .hero h1 .dim{color:#aab6d8;}
+  .hero .sub{margin:14px auto 22px; max-width:520px; color:#aab6d8; font-size:15px; line-height:1.55;}
+
+  .ask-card{
+    text-align:left; border-radius:20px; padding:16px;
+    background:rgba(255,255,255,.05); border:1px solid rgba(129,140,248,.45);
+    box-shadow:0 10px 40px rgba(2,6,23,.55), inset 0 0 0 1px rgba(255,255,255,.04);
+  }
+  .chip-row{display:flex; flex-wrap:wrap; gap:8px; margin:6px 0 10px; align-items:center;}
+  .chip-label{font-size:11.5px; font-weight:600; color:#8fa0c8; width:100%; letter-spacing:.4px; text-transform:uppercase;}
+  .chip{
+    border:1.5px solid rgba(255,255,255,.28); color:#dbe4ff; background:rgba(255,255,255,.05);
+    padding:6px 14px; border-radius:999px; font-family:'Poppins'; font-size:13px;
+    font-weight:600; cursor:pointer; transition:.15s;
+  }
+  .chip:hover{border-color:#818cf8;}
+  .chip.active{background:linear-gradient(90deg,#2563eb,#7c3aed); color:#fff; border-color:transparent;}
+  textarea{
+    width:100%; border:1.5px solid rgba(255,255,255,.16); border-radius:14px; padding:13px 14px;
+    font-family:'Poppins'; font-size:15px; color:#fff; background:rgba(10,15,36,.55); resize:vertical;
+  }
+  textarea::placeholder{color:#7e8db4;}
+  textarea:focus{outline:none; border-color:#818cf8;}
+  .btn{
+    border:none; border-radius:12px; padding:13px 20px; font-family:'Poppins';
+    font-size:15px; font-weight:700; cursor:pointer; transition:.15s;
+  }
+  .btn:disabled{opacity:.55; cursor:wait;}
+  .btn-generate{
+    width:100%; margin-top:12px; color:#fff; font-size:16px;
+    background:linear-gradient(90deg,#0ea5e9,#6366f1,#a855f7);
+    box-shadow:0 8px 24px rgba(99,102,241,.45);
+  }
+  .btn-generate:hover{filter:brightness(1.1);}
+  .no-signup{text-align:center; font-size:12px; color:#8fa0c8; margin-top:9px;}
+
+  .popular{margin-top:24px;}
+  .popular .pop-title{font-size:13.5px; color:#aab6d8; margin-bottom:10px;}
+  .pop-chips{display:flex; flex-wrap:wrap; gap:9px; justify-content:center;}
+  .pop-chip{
+    border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.06); color:#e6ebff;
+    padding:7px 14px; border-radius:999px; font-family:'Poppins'; font-size:13px; cursor:pointer;
+  }
+  .pop-chip:hover{border-color:#818cf8;}
+
+  .features{display:flex; gap:10px; margin-top:30px; text-align:left;}
+  .feature{flex:1; padding:6px 8px;}
+  .feature .f-icon{font-size:22px; margin-bottom:6px;}
+  .feature h3{font-size:14.5px; color:#fff; line-height:1.3;}
+  .feature p{font-size:12px; color:#8fa0c8; line-height:1.45; margin-top:3px;}
+  @media (max-width:560px){ .features{flex-direction:column; gap:4px;} }
+
+  /* ---------- Viewer screen ---------- */
+  #viewerArea{display:none;}
+  .viewer-top{display:flex; align-items:flex-start; gap:10px; margin:14px 0 12px;}
+  .back-btn{
+    flex:none; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.2); color:#e6ebff;
+    border-radius:999px; padding:8px 15px; font-family:'Poppins'; font-size:13.5px; font-weight:600; cursor:pointer;
+  }
+  .back-btn:hover{border-color:#818cf8;}
+  .prompt-bubble{
+    margin-left:auto; max-width:78%; color:#fff; font-size:14.5px; line-height:1.45;
+    padding:11px 16px; border-radius:16px; border-bottom-right-radius:5px;
+    border:1.5px solid rgba(168,85,247,.65); background:rgba(88,28,135,.28);
+  }
+
+  /* --- Ad slot (shown while the note is generating) --- */
+  #ad-slot{
+    display:none; margin:0 0 14px; border-radius:14px; overflow:hidden;
+    background:#fff; box-shadow:0 6px 24px rgba(2,6,23,.45);
+  }
+  .ad-placeholder{
+    min-height:110px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:4px; padding:18px 12px; text-align:center; color:#64748b;
+    border:2px dashed #c3cede; border-radius:14px; background:#f6f8fc;
+  }
+  .ad-placeholder .ad-label{font-size:10.5px; letter-spacing:2.5px; text-transform:uppercase; color:#94a3b8; font-weight:600;}
+  .ad-placeholder .ad-text{font-size:13.5px; font-weight:600; color:#475569;}
+  .ad-placeholder .ad-sub{font-size:11.5px; color:#94a3b8;}
+
+  /* --- Generation status + fake progress bar --- */
+  #genStatus{display:none; text-align:center; padding:8px 0 18px;}
+  #genStatus .spinner{
+    width:36px; height:36px; margin:0 auto 10px; border-radius:50%;
+    border:4px solid rgba(255,255,255,.18); border-top-color:#38bdf8; animation:spin .8s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .progress-track{
+    max-width:520px; margin:0 auto; height:40px; border-radius:999px; padding:4px;
+    border:1.5px solid rgba(168,85,247,.6); background:rgba(255,255,255,.05); position:relative;
+  }
+  .progress-fill{
+    height:100%; width:0%; border-radius:999px; transition:width .25s ease;
+    background:linear-gradient(90deg,#06b6d4,#6366f1,#a855f7);
+  }
+  .progress-label{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-size:13.5px; font-weight:600; color:#fff; text-shadow:0 1px 6px rgba(2,6,23,.7);
+  }
+  #genStep{font-size:12.5px; color:#8fa0c8; margin-top:8px;}
+
+  /* --- Zoom bar --- */
+  .zoom-bar{display:none; align-items:center; gap:8px; justify-content:flex-end; margin:0 0 10px;}
+  .zoom-bar button{
+    width:32px; height:32px; border-radius:9px; border:1px solid rgba(255,255,255,.25);
+    background:rgba(255,255,255,.07); color:#fff; font-size:17px; cursor:pointer; line-height:1;
+  }
+  .zoom-bar .zoom-val{font-size:12.5px; color:#aab6d8; min-width:42px; text-align:center;}
+
+  /* =========================================================
+     NOTE PAGES — the white PDF-viewer area.
+     Pages stacked like a document viewer, on her real template.
+     ========================================================= */
+  #preview{display:flex; flex-direction:column; gap:22px; align-items:center;}
+  .page{
+    position:relative; width:100%; max-width:var(--page-maxw); aspect-ratio: 800 / 1130;
+    background-image:url('assets/template.jpg'); background-size:100% 100%;
+    background-repeat:no-repeat; border-radius:4px;
+    box-shadow:0 10px 34px rgba(2,6,23,.6), 0 2px 8px rgba(2,6,23,.5); overflow:hidden;
+  }
+  .page-inner{
+    position:absolute; left:6.5%; right:6.5%; top:9.5%; bottom:7%;
+    overflow:hidden; font-family:'Caveat',cursive; color:var(--navy);
+    font-size:clamp(15px, 2.6vw, 21px); line-height:1.32; font-weight:600;
+  }
+  .page-num{
+    position:absolute; right:4.5%; bottom:2.2%; font-family:'Poppins';
+    font-size:11px; color:#456; font-weight:600;
+  }
+  .note-title{
+    font-size:1.65em; font-weight:700; text-align:center; color:var(--blue-dark);
+    margin-bottom:2px; line-height:1.15;
+  }
+  .note-subtitle{text-align:center; font-size:.95em; color:var(--pink); font-weight:700; margin-bottom:10px;}
+  .sec-heading{
+    display:inline-block; background:var(--blue); color:#fff; font-weight:700;
+    font-size:1.12em; padding:2px 16px 4px; border-radius:999px; margin:12px 0 6px;
+  }
+  .sub-heading{color:var(--pink); font-weight:700; font-size:1.08em; margin:8px 0 2px;}
+  .blk-para{margin:3px 0;}
+  ul.blk-bullets{list-style:none; margin:3px 0 6px;}
+  ul.blk-bullets li{position:relative; padding-left:18px; margin:2px 0;}
+  ul.blk-bullets li::before{
+    content:''; position:absolute; left:2px; top:.52em; width:8px; height:8px;
+    background:var(--red); border-radius:2px;
+  }
+  .formula-box{
+    border:2.5px solid var(--red); border-radius:10px; padding:8px 12px;
+    margin:8px auto; text-align:center; background:rgba(255,255,255,.55);
+    font-size:1.05em; width:fit-content; max-width:100%;
+  }
+  .formula-caption{text-align:center; font-size:.85em; color:#5a7186; margin-top:-4px; margin-bottom:6px;}
+  .note-box{
+    border:2px solid var(--green); background:rgba(46,160,90,.10); border-radius:10px;
+    padding:7px 12px; margin:8px 0;
+  }
+  .note-box .box-label{color:var(--green); font-weight:700;}
+  .trick-box{
+    border:2px solid var(--pink); background:rgba(231,84,128,.09); border-radius:10px;
+    padding:7px 12px; margin:8px 0;
+  }
+  .trick-box .box-label{color:var(--pink); font-weight:700;}
+  .mistake-box{
+    border:2px solid var(--red); background:rgba(217,43,43,.07); border-radius:10px;
+    padding:7px 12px; margin:8px 0;
+  }
+  .mistake-box .box-label{color:var(--red); font-weight:700;}
+  .example-box{
+    border:2px dashed var(--blue); border-radius:10px; padding:7px 12px; margin:8px 0;
+    background:rgba(29,111,184,.05);
+  }
+  .example-box .ex-title{color:var(--blue-dark); font-weight:700;}
+  .example-box .ex-sol{color:#274b6d;}
+  table.blk-table{border-collapse:collapse; width:100%; margin:8px 0; font-size:.92em;}
+  table.blk-table th, table.blk-table td{
+    border:1.6px solid var(--blue); padding:3px 8px; text-align:left; vertical-align:top;
+  }
+  table.blk-table th{background:rgba(29,111,184,.14); color:var(--blue-dark);}
+
+  /* --- Diagram blocks (real labelled diagrams / AI fallback) --- */
+  .blk-diagram{margin:10px 0; text-align:center;}
+  .blk-diagram img{max-width:100%; border-radius:10px; border:1.5px solid #cfe0ef; background:#fff;}
+  .blk-diagram figcaption{font-size:.85em; color:#5a7186; margin-top:4px; font-weight:700;}
+  .blk-diagram-credit{font-size:.72em; color:#8aa0b5;}
+  .blk-diagram-ai{display:inline-block; font-size:.72em; color:#a855f7; border:1px solid rgba(168,85,247,.5); border-radius:999px; padding:1px 8px; margin-top:3px;}
+
+  /* --- Cover page (page 1 of every note) --- */
+  .page.cover-page{background:#fff;}
+  .page.cover-page img{width:100%; height:100%; object-fit:contain; display:block;}
+
+  /* --- Mind map view --- */
+  #preview.is-mindmap .sec-heading{font-size:1.35em; background:linear-gradient(90deg,#0ea5e9,#a855f7); padding:6px 20px 8px;}
+  #preview.is-mindmap ul.blk-bullets li{display:inline-block; background:rgba(29,111,184,.08); border:1.5px solid rgba(29,111,184,.35); border-radius:999px; padding:2px 12px; margin:3px 4px 3px 0;}
+  #preview.is-mindmap ul.blk-bullets li::before{display:none;}
+
+  /* --- PYQ sheet (formal, NOT handwritten) --- */
+  .page.formal-page{background:#fff;}
+  .page.formal-page .page-inner{font-family:'Poppins',sans-serif; color:#162036; font-size:clamp(12px,2vw,15px); line-height:1.5; font-weight:400;}
+  .pyq-title{font-size:1.5em; font-weight:800; text-align:center; color:#16324f; margin-bottom:2px;}
+  .pyq-sub{text-align:center; font-size:.9em; color:#e75480; font-weight:700; margin-bottom:12px;}
+  .pyq-exam-head{background:#16324f; color:#fff; font-weight:700; border-radius:8px; padding:6px 12px; margin:12px 0 6px; font-size:1.05em; overflow:hidden;}
+  .pyq-exam-head span{float:right; font-weight:600; font-size:.85em; color:#9fd8ff;}
+  .pyq-q{border:1.5px solid #cfe0ef; border-radius:10px; padding:8px 10px; margin:8px 0;}
+  .pyq-qmeta{font-size:.82em; color:#5a7186; margin-bottom:4px;}
+  .pyq-qmeta b{color:#16324f;}
+  .pyq-opts{display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px; font-size:.95em;}
+  .pyq-opts div{border:1px solid #dbe4ef; border-radius:8px; padding:4px 8px;}
+  .pyq-opts b{color:#1d6fb8;}
+  .pyq-ans{margin-top:6px; font-size:.85em; color:#1e7d46; font-weight:700;}
+  .pyq-empty{text-align:center; color:#5a7186; padding:30px 10px; font-size:1.05em;}
+
+  /* --- Download / Share + edit bar (shown when the note is ready) --- */
+  #viewerActions{display:none; gap:10px; margin-top:18px;}
+  .btn-download{
+    flex:1; color:#fff; font-size:15.5px;
+    background:linear-gradient(90deg,#0ea5e9,#6366f1,#a855f7);
+    box-shadow:0 8px 24px rgba(99,102,241,.4);
+  }
+  .btn-share{
+    flex:none; padding:13px 22px; color:#e6ebff; font-size:15px;
+    background:rgba(255,255,255,.08); border:1.5px solid rgba(255,255,255,.3); border-radius:12px;
+    font-family:'Poppins'; font-weight:700; cursor:pointer;
+  }
+  .btn-share:hover{border-color:#818cf8;}
+  #editBar{display:none; gap:9px; margin-top:12px;}
+  #editBar input{
+    flex:1; border:1.5px solid rgba(255,255,255,.2); border-radius:999px; padding:12px 18px;
+    font-family:'Poppins'; font-size:14px; color:#fff; background:rgba(255,255,255,.06);
+  }
+  #editBar input::placeholder{color:#7e8db4;}
+  #editBar input:focus{outline:none; border-color:#818cf8;}
+  .btn-edit{
+    flex:none; border:none; border-radius:999px; padding:12px 20px; color:#fff;
+    background:linear-gradient(90deg,#ec4899,#a855f7); font-family:'Poppins';
+    font-size:14px; font-weight:700; cursor:pointer;
+  }
+  .btn-edit:disabled{opacity:.55; cursor:wait;}
+
+  .hidden-staging{position:absolute; left:-99999px; top:0; visibility:hidden;}
+  .toast{
+    display:none; position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:99;
+    background:#fff; color:var(--navy); border-radius:12px; padding:11px 18px;
+    font-size:13.5px; font-weight:600; box-shadow:0 10px 30px rgba(2,6,23,.5); max-width:88vw; text-align:center;
+  }
+  footer.site{text-align:center; font-size:12px; color:#66779f; padding:8px 10px 4px;}
+  footer.site a{color:#a5b4fc; font-weight:600; text-decoration:none;}
+
+  /* Print: only the pages, one A4 page each (fallback PDF route) */
+  @media print{
+    body{background:#fff;} header, .hero, .viewer-top, #ad-slot, #genStatus,
+    .zoom-bar, #viewerActions, #editBar, footer.site, .toast{display:none !important;}
+    .page{box-shadow:none; max-width:none; width:100%; page-break-after:always; border-radius:0;}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo-mark">B</div>
+  <div class="logo-text">Blink Note-Studio</div>
+  <button class="burger" aria-label="Menu">☰</button>
+</header>
+
+<div class="wrap">
+
+  <!-- ===== Screen 1: ask for a note ===== -->
+  <section class="hero" id="askSection">
+    <div class="ai-pill">✨ AI-Powered</div>
+    <h1>Get <span class="grad">Study Notes</span><br>
+      From Any Topic, Chapter,<br>
+      or Exam. <span class="dim">Instantly. Free.</span></h1>
+    <p class="sub">Perfect for JEE, NEET, and any Board or Competitive Exams.</p>
+
+    <div class="ask-card">
+      <div class="chip-row" id="classChips">
+        <div class="chip-label">Class</div>
+        <button class="chip" data-class="11">Class 11</button>
+        <button class="chip active" data-class="12">Class 12</button>
+      </div>
+
+      <div class="chip-row" id="subjectChips">
+        <div class="chip-label">Subject</div>
+        <button class="chip active" data-subject="Physics">Physics</button>
+        <button class="chip" data-subject="Chemistry">Chemistry</button>
+        <button class="chip" data-subject="Maths">Maths</button>
+        <button class="chip" data-subject="Biology">Biology</button>
+      </div>
+
+      <div class="chip-row" id="formatChips">
+        <div class="chip-label">Format</div>
+        <button class="chip active" data-format="detailed">Detailed Notes</button>
+        <button class="chip" data-format="short">Short Notes</button>
+        <button class="chip" data-format="formula">Formula Sheet</button>
+        <button class="chip" data-format="mindmap">Mind Map</button>
+        <button class="chip" data-format="pyq">PYQ Sheet</button>
+      </div>
+
+      <textarea id="promptInput" rows="3" maxlength="500" placeholder='What do you want to learn today? (e.g., "JEE Physics Electromagnetism", "NEET Biology Genetics")'></textarea>
+      <button class="btn btn-generate" id="generateBtn">Generate Free Notes ✨</button>
+      <div class="no-signup">No sign-up required</div>
+    </div>
+
+    <div class="popular">
+      <div class="pop-title">Try these popular searches:</div>
+      <div class="pop-chips">
+        <button class="pop-chip" data-prompt="Integration — definite and indefinite integrals">🧮 JEE: Integration</button>
+        <button class="pop-chip" data-prompt="Photosynthesis in Higher Plants">📈 NEET: Photosynthesis</button>
+        <button class="pop-chip" data-prompt="Chemical Bonding and Molecular Structure">⚛ Chemical Bonding</button>
+        <button class="pop-chip" data-prompt="Modern Physics — atoms, nuclei and semiconductors">📚 Modern Physics</button>
+      </div>
+    </div>
+
+    <div class="features">
+      <div class="feature">
+        <div class="f-icon">📝</div>
+        <h3>Thorough &amp; Structured</h3>
+        <p>Comprehensive chapters &amp; topics</p>
+      </div>
+      <div class="feature">
+        <div class="f-icon">⚡</div>
+        <h3>Fast &amp; Free</h3>
+        <p>Get notes in about a minute, 100% free</p>
+      </div>
+      <div class="feature">
+        <div class="f-icon">📥</div>
+        <h3>Export Ready</h3>
+        <p>Download as PDF or share instantly</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Screen 2/3: viewer (generating -> ready) ===== -->
+  <section id="viewerArea">
+    <div class="viewer-top">
+      <button class="back-btn" id="backBtn">← Back</button>
+      <div class="prompt-bubble" id="promptBubble"></div>
+    </div>
+
+    <!-- ============================================================
+         AD SLOT — shown while the note is generating.
+         >>> PASTE ADSENSE CODE HERE <<<
+         After AdSense approval, paste the ad-unit code (the <ins>
+         tag + push script) between the markers below, replacing
+         the demo placeholder. The slot hides automatically when
+         the note is ready.
+         ============================================================ -->
+    <div id="ad-slot">
+      <!-- PASTE ADSENSE CODE HERE (start) -->
+      <div class="ad-placeholder">
+        <div class="ad-label">Advertisement</div>
+        <div class="ad-text">Your ad will appear here</div>
+        <div class="ad-sub">Note toiri hote hote ei jaygay ad dekhano hobe</div>
+      </div>
+      <!-- PASTE ADSENSE CODE HERE (end) -->
+    </div>
+    <!-- Optional: to keep a SMALL ad banner even after the note is ready,
+         copy the AdSense unit into a second div here and remove this comment:
+    <div id="ad-slot-after" style="margin:14px 0;"> ...ad code... </div>
+    -->
+
+    <div id="genStatus">
+      <div class="spinner"></div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill"></div>
+        <div class="progress-label" id="progressLabel">Generating Notes (0%)…</div>
+      </div>
+      <div id="genStep">Topic bujha hochhe…</div>
+    </div>
+
+    <div class="zoom-bar" id="zoomBar">
+      <button id="zoomOut" aria-label="Zoom out">−</button>
+      <span class="zoom-val" id="zoomVal">100%</span>
+      <button id="zoomIn" aria-label="Zoom in">+</button>
+    </div>
+
+    <!-- The white PDF-viewer area: note pages stacked like a document -->
+    <div id="preview"></div>
+
+    <div id="viewerActions">
+      <button class="btn btn-download" id="downloadBtn">Download Notes ⬇</button>
+      <button class="btn-share" id="shareBtn">↗ Share</button>
+    </div>
+
+    <div id="editBar">
+      <input type="text" id="editInput" maxlength="300" placeholder="something need to change? Describe here">
+      <button class="btn-edit" id="editBtn">✏ Edit</button>
+    </div>
+  </section>
+
+</div>
+
+<div id="toast" class="toast"></div>
+
+<footer class="site">
+  Made with ❤ by <a href="https://blink-studynotes.pages.dev">BLINK</a> — free notes for WBCHSE • JEE • NEET
+</footer>
+
+<script>
+/* =====================================================================
+   Blink Note-Studio — front-end logic (v1, keyless)
+   Flow: visitor prompt -> POST /api/generate (keyless backend:
+         Wikipedia research + Pollinations + live diagram API)
+         -> structured note JSON -> cover + pages in the white PDF viewer
+         -> Download PDF / Share / casual edits.
+   While generating: the AD SLOT (#ad-slot) is shown at the top of the
+   viewer with a fake progress bar. When the note is ready, the ad and
+   progress hide and Download / Share / edit appear.
+   DEMO MODE: if the backend is not reachable (e.g. opening this file
+   directly, or the backend is down), the built-in SAMPLE note below is
+   loaded so the whole flow can still be tried end-to-end.
+   ===================================================================== */
+
+/* ---------- Built-in sample note (also used for demo mode) ---------- */
+const SAMPLE_NOTE = {
+  title: "Photoelectric Effect",
+  classLabel: "Class 12",
+  subject: "Physics",
+  sections: [
+    {
+      heading: "1. Ki Hoy Ekhane? (The Phenomenon)",
+      blocks: [
+        { type: "para", text: "Jokhon upojukto frequency-r alo (UV light) kono metal surface-e pore, tokhon surface theke songe songe electron beriye ashe. Etai holo Photoelectric Effect. Hertz 1887 sale eta prothom lokkho koren." },
+        { type: "bullets", items: [
+          "Electron beronor bepar ta <b>instantaneous</b> — kono time lag nei, alo porar songe songei hoy.",
+          "Ekta minimum frequency-r niche jot-i bright alo dao, ektao electron berobe na.",
+          "Frequency barale berono electron-er energy bare; brightness (intensity) barale electron-er <b>songkha</b> bare, energy na."
+        ]},
+        { type: "note", text: "Wave theory diye eta explain kora jay na — tai Einstein bollo alo asole chhoto chhoto packet (photon) diye toiri. Etar jonyoi tini Nobel Prize pan (1921)." }
+      ]
+    },
+    {
+      heading: "2. Einstein's Photoelectric Equation",
+      blocks: [
+        { type: "para", text: "Ekta photon-er puro energy $h\\nu$ metal-e dhoke. Tar ek ongsho electron-ke ber korte khoroch hoy (work function $\\phi_0$), baki ongsho electron-er kinetic energy hoye jay." },
+        { type: "formula", latex: "h\\nu = \\phi_0 + K_{\\max} \\qquad \\text{and} \\qquad K_{\\max} = h\\nu - \\phi_0 = h(\\nu - \\nu_0)", caption: "Einstein's photoelectric equation" },
+        { type: "bullets", items: [
+          "$h$ = Planck's constant = $6.63 \\times 10^{-34}$ J·s",
+          "$\\nu_0$ = threshold frequency — er niche emission hobei na, jotoi intensity hok.",
+          "$\\phi_0 = h\\nu_0$ = work function (metal-er upor depend kore)."
+        ]},
+        { type: "formula", latex: "K_{\\max} = eV_0 \\qquad \\text{and} \\qquad \\lambda_0 = \\dfrac{hc}{\\phi_0}", caption: "$V_0$ = stopping potential, $\\lambda_0$ = threshold wavelength" },
+        { type: "trick", text: "Shortcut: photon energy eV-te ber korte chaile $E = \\dfrac{1240}{\\lambda \\text{ (nm)}}$ eV use koro. 400 nm alo mane $1240/400 = 3.1$ eV. Numerical-e khub kaj dey!" }
+      ]
+    },
+    {
+      heading: "3. Worked Example",
+      blocks: [
+        { type: "example",
+          title: "Example: ",
+          text: "Ekta metal-er work function 2.14 eV. Tar upor 400 nm wavelength-er alo porle berono electron-er maximum kinetic energy koto? Stopping potential-i ba koto?",
+          solution: "Photon energy $E = \\dfrac{1240}{400} = 3.10$ eV. Tai $K_{\\max} = E - \\phi_0 = 3.10 - 2.14 = 0.96$ eV. Stopping potential $V_0 = 0.96$ V (karon $K_{\\max} = eV_0$)." }
+      ]
+    },
+    {
+      heading: "4. Mone Rakhar Moto Point",
+      blocks: [
+        { type: "table",
+          head: ["Jeta barano holo", "Electron-er songkha", "$K_{\\max}$"],
+          rows: [
+            ["Intensity ↑", "Bare ↑", "Ek-i thake"],
+            ["Frequency ↑", "Ek-i thake", "Bare ↑"]
+          ]},
+        { type: "mistakes", items: [
+          "Intensity barale electron-er energy bare — BHUL! Intensity mane photon-er songkha, energy na.",
+          "Threshold frequency-r niche onek khon alo rekhe dile electron berobe — BHUL! Ekta photon-e ekta electron; energy kom hole kokhonoi berobe na.",
+          "$K_{\\max}$ ar total energy guliye fela — $K_{\\max}$ sudhu sobcheye druto electron-er."
+        ]}
+      ]
+    }
+  ]
+};
+
+/* ---------- State ---------- */
+let selectedClass = "12";
+let selectedSubject = "Physics";
+let selectedFormat = "detailed";
+let currentNote = null;      // the note JSON currently shown
+let demoMode = false;        // true when backend is unavailable
+
+/* Subject cover pages (page 1 of every note) */
+const COVERS = {
+  Physics: "assets/covers/cover-physics.jpg",
+  Chemistry: "assets/covers/cover-chemistry.jpg",
+  Maths: "assets/covers/cover-maths.jpg",
+  Biology: "assets/covers/cover-biology.jpg"
+};
+const escAttr = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function toast(msg){
+  const t = $("toast");
+  t.textContent = msg; t.style.display = "block";
+  setTimeout(() => t.style.display = "none", 4500);
+}
+
+/* ---------- Chips ---------- */
+function wireChips(rowId, attr, setter){
+  $(rowId).querySelectorAll(".chip").forEach(chip => {
+    chip.addEventListener("click", () => {
+      $(rowId).querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      chip.classList.add("active");
+      setter(chip.dataset[attr]);
+    });
+  });
+}
+wireChips("classChips", "class", v => selectedClass = v);
+wireChips("subjectChips", "subject", v => selectedSubject = v);
+wireChips("formatChips", "format", v => {
+  selectedFormat = v;
+  $("promptInput").placeholder = v === "pyq"
+    ? 'Chapter name, e.g. "Motion in a Straight Line" — real PYQs only, no invented questions.'
+    : 'What do you want to learn today? (e.g., "JEE Physics Electromagnetism", "NEET Biology Genetics")';
+});
+
+/* Popular-search chips: fill the box and generate right away */
+document.querySelectorAll(".pop-chip").forEach(chip => {
+  chip.addEventListener("click", () => {
+    $("promptInput").value = chip.dataset.prompt;
+    $("generateBtn").click();
+  });
+});
+
+/* =====================================================================
+   GENERATION UI — ad slot + fake progress while waiting for the API.
+   The progress creeps towards ~92% on its own; when the real note
+   arrives it jumps to 100%, then the ad + progress hide.
+   ===================================================================== */
+const genSteps = [
+  "Topic bujha hochhe…", "Note sajano hochhe…", "Example jog kora hochhe…",
+  "Template-e bosano hochhe…", "Pray hoye geche…"
+];
+let progressTimer = null, stepTimer = null, progressVal = 0;
+
+function startGenerationUI(isEdit){
+  $("viewerArea").style.display = "block";
+  $("ad-slot").style.display = "block";          // <-- ad shows during generation
+  $("genStatus").style.display = "block";
+  $("viewerActions").style.display = "none";
+  $("editBar").style.display = "none";
+  $("generateBtn").disabled = true;
+  progressVal = 0;
+  let step = 0;
+  $("genStep").textContent = isEdit ? "Edit kora hochhe…" : genSteps[0];
+  const tick = () => {
+    progressVal += (92 - progressVal) * 0.045 + Math.random() * 0.6;
+    if (progressVal > 92) progressVal = 92;
+    $("progressFill").style.width = progressVal + "%";
+    $("progressLabel").textContent =
+      (isEdit ? "Editing Notes (" : "Generating Notes (") + Math.floor(progressVal) + "%)…";
+  };
+  tick();
+  progressTimer = setInterval(tick, 220);
+  stepTimer = setInterval(() => {
+    step = Math.min(step + 1, genSteps.length - 1);
+    if (!isEdit) $("genStep").textContent = genSteps[step];
+  }, 2200);
+  $("viewerArea").scrollIntoView({ behavior: "smooth" });
+}
+
+async function finishGenerationUI(){
+  if (progressTimer) clearInterval(progressTimer);
+  if (stepTimer) clearInterval(stepTimer);
+  progressTimer = stepTimer = null;
+  $("progressFill").style.width = "100%";
+  $("progressLabel").textContent = "Generating Notes (100%)…";
+  await sleep(450);
+  $("ad-slot").style.display = "none";           // <-- ad hides when note is ready
+  $("genStatus").style.display = "none";
+  $("generateBtn").disabled = false;
+  $("zoomBar").style.display = "flex";
+  $("viewerActions").style.display = "flex";
+  $("editBar").style.display = "flex";
+}
+
+/* ---------- Zoom (viewer) ---------- */
+let pageMaxW = 760;
+function applyZoom(){
+  document.documentElement.style.setProperty("--page-maxw", pageMaxW + "px");
+  $("zoomVal").textContent = Math.round(pageMaxW / 760 * 100) + "%";
+}
+$("zoomIn").addEventListener("click", () => { pageMaxW = Math.min(1080, pageMaxW + 80); applyZoom(); });
+$("zoomOut").addEventListener("click", () => { pageMaxW = Math.max(340, pageMaxW - 80); applyZoom(); });
+
+/* ---------- Back ---------- */
+$("backBtn").addEventListener("click", () => {
+  $("viewerArea").style.display = "none";
+  $("askSection").style.display = "block";
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
+/* =====================================================================
+   RENDERING — note JSON -> styled blocks -> paginated template pages
+   (the white PDF-viewer area; NO cover page)
+   ===================================================================== */
+function blockToElement(block){
+  const wrap = document.createElement("div");
+  switch (block.type){
+    case "para":
+      wrap.innerHTML = `<div class="blk-para">${block.text}</div>`; break;
+    case "bullets": {
+      const ul = document.createElement("ul"); ul.className = "blk-bullets";
+      (block.items || []).forEach(it => {
+        const li = document.createElement("li"); li.innerHTML = it; ul.appendChild(li);
+      });
+      wrap.appendChild(ul); break;
+    }
+    case "formula": {
+      const fb = document.createElement("div"); fb.className = "formula-box";
+      fb.innerHTML = "$" + "$" + block.latex + "$" + "$";
+      wrap.appendChild(fb);
+      if (block.caption){
+        const cap = document.createElement("div");
+        cap.className = "formula-caption"; cap.textContent = block.caption;
+        wrap.appendChild(cap);
+      }
+      break;
+    }
+    case "note":
+      wrap.innerHTML = `<div class="note-box"><span class="box-label">NOTE: </span>${block.text}</div>`; break;
+    case "trick":
+      wrap.innerHTML = `<div class="trick-box"><span class="box-label">TRICK: </span>${block.text}</div>`; break;
+    case "mistakes": {
+      const items = (block.items || []).map(i => `<div>• ${i}</div>`).join("");
+      wrap.innerHTML = `<div class="mistake-box"><span class="box-label">COMMON MISTAKES: </span>${items}</div>`; break;
+    }
+    case "example":
+      wrap.innerHTML = `<div class="example-box"><span class="ex-title">${block.title || "Example: "}</span>${block.text}` +
+        (block.solution ? `<div class="ex-sol"><b>Solution:</b> ${block.solution}</div>` : "") + `</div>`; break;
+    case "diagram": {
+      const fig = document.createElement("figure"); fig.className = "blk-diagram";
+      fig.innerHTML = `<img src="${escAttr(block.url)}" alt="${escAttr(block.caption || "Diagram")}" loading="lazy" referrerpolicy="no-referrer">` +
+        (block.caption ? `<figcaption>${block.caption}</figcaption>` : "") +
+        (block.credit ? `<div class="blk-diagram-credit">Source: ${block.credit}</div>` : "") +
+        (block.ai ? `<div class="blk-diagram-ai">AI-generated image</div>` : "");
+      wrap.appendChild(fig); break;
+    }
+    case "table": {
+      const t = document.createElement("table"); t.className = "blk-table";
+      if (block.head){
+        const tr = document.createElement("tr");
+        block.head.forEach(h => { const th = document.createElement("th"); th.innerHTML = h; tr.appendChild(th); });
+        t.appendChild(tr);
+      }
+      (block.rows || []).forEach(row => {
+        const tr = document.createElement("tr");
+        row.forEach(c => { const td = document.createElement("td"); td.innerHTML = c; tr.appendChild(td); });
+        t.appendChild(tr);
+      });
+      wrap.appendChild(t); break;
+    }
+    default:
+      wrap.innerHTML = `<div class="blk-para">${block.text || ""}</div>`;
+  }
+  return wrap;
+}
+
+/* Cover page (page 1): the subject's cover image, full page. */
+function addCoverPage(preview, subject){
+  const src = COVERS[subject] || COVERS.Physics;
+  const p = document.createElement("div");
+  p.className = "page cover-page";
+  const img = document.createElement("img");
+  img.src = src; img.alt = "BLINK cover";
+  img.onerror = () => p.remove();
+  p.appendChild(img);
+  preview.appendChild(p);
+}
+
+/* Render the full note: build blocks in a hidden staging area (same width
+   as a page), render KaTeX, then flow blocks into pages that fit. */
+function renderNote(note){
+  currentNote = note;
+  const preview = $("preview");
+  preview.innerHTML = "";
+  preview.classList.toggle("is-mindmap", note.kind === "mindmap");
+
+  // Page 1 is the subject cover (notes only — PYQ sheets are formal).
+  if (note.kind !== "pyq") addCoverPage(preview, note.subject || selectedSubject);
+
+  // Staging area with the same inner width as a real page
+  const staging = document.createElement("div");
+  staging.className = "hidden-staging";
+  const probePage = document.createElement("div");
+  probePage.className = "page"; probePage.style.visibility = "hidden";
+  document.body.appendChild(probePage);
+  const pageW = probePage.clientWidth;
+  document.body.removeChild(probePage);
+  staging.style.width = (pageW * 0.87) + "px"; // left 6.5% + right 6.5%
+  staging.style.fontFamily = "'Caveat', cursive";
+  document.body.appendChild(staging);
+
+  const title = document.createElement("div");
+  title.className = "note-title"; title.textContent = note.title;
+  staging.appendChild(title);
+  const sub = document.createElement("div");
+  sub.className = "note-subtitle";
+  sub.textContent = `${note.classLabel || "Class " + selectedClass} • ${note.subject || selectedSubject} • BLINK Notes`;
+  staging.appendChild(sub);
+
+  // AI was busy: this note was built straight from Wikipedia research.
+  if (note.aiUnavailable){
+    const warn = document.createElement("div");
+    warn.className = "note-box";
+    warn.innerHTML = `<span class="box-label">NOTE: </span>AI busy chilo bole ei note-ta Wikipedia research theke banano` +
+      (note.researchSource ? ` (${note.researchSource})` : "") + `.`;
+    staging.appendChild(warn);
+  }
+
+  (note.sections || []).forEach(sec => {
+    const h = document.createElement("div");
+    h.className = "sec-heading"; h.textContent = sec.heading;
+    staging.appendChild(h);
+    (sec.blocks || []).forEach(b => staging.appendChild(blockToElement(b)));
+  });
+
+  // Render all $...$ and $$...$$ maths with KaTeX (stacked fractions etc.)
+  if (window.renderMathInElement){
+    renderMathInElement(staging, {
+      delimiters: [
+        { left: "$$", right: "$$", display: true },
+        { left: "$", right: "$", display: false }
+      ],
+      throwOnError: false
+    });
+  }
+
+  // Paginate: move blocks into pages until each page is full
+  const pageHeightRatio = 1130 / 800;               // template aspect
+  const innerHeight = pageW * pageHeightRatio * (1 - 0.095 - 0.07); // top/bottom insets
+  let page = newPage(preview, preview.children.length + 1); // after the cover
+  let inner = page.querySelector(".page-inner");
+  let used = 0;
+  [...staging.children].forEach(node => {
+    const h = node.offsetHeight + 6;
+    if (used + h > innerHeight && used > 0){
+      page = newPage(preview, preview.children.length + 1);
+      inner = page.querySelector(".page-inner");
+      used = 0;
+    }
+    inner.appendChild(node);
+    used += h;
+  });
+  document.body.removeChild(staging);
+}
+
+function newPage(preview, num){
+  const p = document.createElement("div");
+  p.className = "page";
+  p.innerHTML = `<div class="page-inner"></div><div class="page-num">${num}</div>`;
+  preview.appendChild(p);
+  return p;
+}
+
+/* ---------- PYQ sheet (formal layout, NOT handwritten) ---------- */
+function newFormalPage(preview, num){
+  const p = document.createElement("div");
+  p.className = "page formal-page";
+  p.innerHTML = `<div class="page-inner"></div><div class="page-num">${num}</div>`;
+  preview.appendChild(p);
+  return p;
+}
+
+function renderPyq(sheet){
+  currentNote = sheet;
+  const preview = $("preview");
+  preview.innerHTML = "";
+  preview.classList.remove("is-mindmap");
+
+  const staging = document.createElement("div");
+  staging.className = "hidden-staging";
+  const probePage = document.createElement("div");
+  probePage.className = "page formal-page"; probePage.style.visibility = "hidden";
+  document.body.appendChild(probePage);
+  const pageW = probePage.clientWidth;
+  document.body.removeChild(probePage);
+  staging.style.width = (pageW * 0.87) + "px";
+  staging.style.fontFamily = "'Poppins', sans-serif";
+  document.body.appendChild(staging);
+
+  const title = document.createElement("div");
+  title.className = "pyq-title"; title.textContent = sheet.title;
+  staging.appendChild(title);
+  const sub = document.createElement("div");
+  sub.className = "pyq-sub";
+  sub.textContent = `${sheet.classLabel || ""} • ${sheet.subject || ""} • BLINK PYQ Sheet — real previous year questions only`;
+  staging.appendChild(sub);
+
+  (sheet.exams || []).forEach(ex => {
+    const head = document.createElement("div");
+    head.className = "pyq-exam-head";
+    head.innerHTML = `${ex.label}<span>Time: ${ex.duration}</span>`;
+    staging.appendChild(head);
+    (ex.questions || []).forEach((q, i) => {
+      const box = document.createElement("div");
+      box.className = "pyq-q";
+      let opts = "";
+      if (q.options){
+        const keys = ["A","B","C","D"].filter(k => q.options[k] != null);
+        opts = `<div class="pyq-opts">${keys.map(k => `<div><b>${k}.</b> ${q.options[k]}</div>`).join("")}</div>`;
+      }
+      const meta = [q.topic, q.year ? String(q.year) : "", q.date, q.section].filter(Boolean).join(" • ");
+      const fig = (q.figure && /^https?:\/\//.test(q.figure))
+        ? `<div><img src="${escAttr(q.figure)}" style="max-width:100%" alt="Question figure"></div>` : "";
+      box.innerHTML = `<div class="pyq-qmeta"><b>Q${i+1}</b>${meta ? " • " + meta : ""}</div><div>${q.question || ""}</div>${fig}${opts}${q.answer ? `<div class="pyq-ans">Answer: ${q.answer}</div>` : ""}`;
+      staging.appendChild(box);
+    });
+  });
+
+  const pageHeightRatio = 1130 / 800;
+  const innerHeight = pageW * pageHeightRatio * (1 - 0.095 - 0.07);
+  let page = newFormalPage(preview, 1);
+  let inner = page.querySelector(".page-inner");
+  let used = 0;
+  [...staging.children].forEach(node => {
+    const h = node.offsetHeight + 6;
+    if (used + h > innerHeight && used > 0){
+      page = newFormalPage(preview, preview.children.length + 1);
+      inner = page.querySelector(".page-inner");
+      used = 0;
+    }
+    inner.appendChild(node);
+    used += h;
+  });
+  document.body.removeChild(staging);
+}
+
+/* Empty state (e.g. no PYQ data for the chapter yet) */
+function renderEmpty(msg){
+  currentNote = null;
+  const preview = $("preview");
+  preview.innerHTML = "";
+  preview.classList.remove("is-mindmap");
+  const d = document.createElement("div");
+  d.className = "page formal-page";
+  d.innerHTML = `<div class="page-inner"><div class="pyq-empty">${msg}</div></div>`;
+  preview.appendChild(d);
+}
+
+/* =====================================================================
+   API CALLS  (with demo-mode fallback)
+   ===================================================================== */
+async function callAPI(payload){
+  const res = await fetch("/api/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) throw new Error("API " + res.status);
+  return await res.json(); // { note } or { error, message }
+}
+
+/* Very small demo-mode edit simulator (only used when there is no backend):
+   understands "example", "short" and "table" roughly, so the edit UI can
+   be tried. With the real backend, the LLM does proper edits. */
+function demoEdit(note, instruction){
+  const ins = instruction.toLowerCase();
+  const copy = JSON.parse(JSON.stringify(note));
+  if (ins.includes("example")){
+    copy.sections.push({
+      heading: "Extra Example (demo)",
+      blocks: [{ type: "example", title: "Example: ",
+        text: "Demo mode: real backend thakle ekhane notun worked example asto.",
+        solution: "Backend connect hole asol edit kaj korbe." }]
+    });
+  } else if (ins.includes("short")){
+    copy.sections.forEach(s => { s.blocks = s.blocks.slice(0, 2); });
+  } else if (ins.includes("table")){
+    copy.sections.push({
+      heading: "Quick Table (demo)",
+      blocks: [{ type: "table", head: ["Point", "Mone rakho"],
+        rows: [["Demo", "Backend connect hole asol table asbe"]] }]
+    });
+  }
+  return copy;
+}
+
+/* ---------- Generate ---------- */
+$("generateBtn").addEventListener("click", async () => {
+  const prompt = $("promptInput").value.trim();
+  if (!prompt){ toast("Age topic ba chapter-er naam lekho!"); return; }
+  $("promptBubble").textContent = selectedFormat === "pyq"
+    ? `PYQ Sheet — Class ${selectedClass} ${selectedSubject}: ${prompt}.`
+    : `Generate Class ${selectedClass} ${selectedSubject} notes on ${prompt}.`;
+  $("askSection").style.display = "none";
+  $("preview").innerHTML = "";
+  startGenerationUI(false);
+  try {
+    const data = await callAPI({
+      class: selectedClass, subject: selectedSubject, prompt, format: selectedFormat,
+      previousNote: null, editInstruction: null
+    });
+    demoMode = false;
+    await finishGenerationUI();
+    if (data.error === "pyq_not_uploaded") {
+      renderEmpty(data.message || "PYQ data not uploaded yet for this chapter.");
+      toast("PYQ data not uploaded yet for this chapter.");
+      return;
+    }
+    if (data.error || !data.note) {
+      renderEmpty("Note banano jayni (" + (data.error || "unknown error") + "). Abar try koro.");
+      toast("Note banano jayni — abar try koro.");
+      return;
+    }
+    const note = data.note;
+    if (note.kind === "pyq") renderPyq(note); else renderNote(note);
+    if (data.aiUnavailable) toast("AI busy — Wikipedia research theke note banano hoyeche.");
+    else toast(`"${note.title}" — note ready!`);
+  } catch (e) {
+    // No backend (opened as a file / backend down) -> demo mode.
+    // A short pause so the ad + progress can be seen, like the real flow.
+    demoMode = true;
+    await sleep(2600);
+    await finishGenerationUI();
+    if (selectedFormat === "pyq") {
+      renderEmpty("Backend connect hoyni — PYQ sheet banano jayni. Pore abar try koro.");
+      toast("Demo mode: backend connect hoyni.");
+    } else {
+      renderNote(SAMPLE_NOTE);
+      toast("Demo mode: backend connect hoyni — sample note (Photoelectric Effect) dekhano hochhe.");
+    }
+  }
+});
+
+/* ---------- Edit ---------- */
+$("editBtn").addEventListener("click", async () => {
+  const ins = $("editInput").value.trim();
+  if (!ins){ toast("Ki change chai seta lekho!"); return; }
+  if (!currentNote){ toast("Age ekta note banao!"); return; }
+  if (currentNote.kind === "pyq"){ toast("PYQ sheet edit kora jay na — notun chapter diye abar banao."); return; }
+  $("editBtn").disabled = true;
+  startGenerationUI(true);
+  try {
+    if (demoMode) throw new Error("demo");
+    const data = await callAPI({
+      class: selectedClass, subject: selectedSubject, prompt: "", format: selectedFormat,
+      previousNote: currentNote, editInstruction: ins
+    });
+    if (data.error || !data.note) throw new Error(data.error || "edit failed");
+    const note = data.note;
+    await finishGenerationUI();
+    if (note.kind === "pyq") renderPyq(note); else renderNote(note);
+    toast("Edit hoye geche! Notun version upore dekhte pachho.");
+  } catch (e) {
+    await sleep(1800);
+    await finishGenerationUI();
+    renderNote(demoEdit(currentNote, ins));
+    toast("Demo mode-e simple edit apply kora holo. Backend thakle AI puropuri bujhe edit korto.");
+  } finally {
+    $("editBtn").disabled = false;
+    $("editInput").value = "";
+  }
+});
+
+/* ---------- Download PDF (renders each page exactly as previewed) ---------- */
+$("downloadBtn").addEventListener("click", async () => {
+  const pages = document.querySelectorAll("#preview .page");
+  if (!pages.length) return;
+  const btn = $("downloadBtn");
+  btn.disabled = true; btn.textContent = "PDF toiri hochhe…";
+  try {
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+    for (let i = 0; i < pages.length; i++){
+      const canvas = await html2canvas(pages[i], { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
+      const img = canvas.toDataURL("image/jpeg", 0.92);
+      if (i > 0) pdf.addPage();
+      pdf.addImage(img, "JPEG", 0, 0, 210, 297); // full A4
+    }
+    const name = (currentNote ? currentNote.title : "blink-note").replace(/[^\w\- ]/g, "").trim().replace(/\s+/g, "-");
+    pdf.save("BLINK-" + name + ".pdf");
+  } catch (e) {
+    toast("PDF banate somossa holo — browser-er Print (Ctrl+P) diyeo save korte paro.");
+  } finally {
+    btn.disabled = false; btn.textContent = "Download Notes ⬇";
+  }
+});
+
+/* ---------- Share (Web Share API, clipboard fallback) ---------- */
+$("shareBtn").addEventListener("click", async () => {
+  const shareData = {
+    title: "Blink Note-Studio",
+    text: currentNote
+      ? `BLINK theke "${currentNote.title}" note banalam — tui-o baniye ne, free!`
+      : "Blink Note-Studio — jekono topic-er note banao, free!",
+    url: window.location.href
+  };
+  if (navigator.share){
+    try { await navigator.share(shareData); } catch (e) { /* user cancelled */ }
+  } else if (navigator.clipboard){
+    try {
+      await navigator.clipboard.writeText(shareData.text + " " + shareData.url);
+      toast("Link copy hoye geche — bondhuder pathiye dao!");
+    } catch (e) { toast("Share korte parlam na — URL ta copy kore nao."); }
+  } else {
+    toast("Ei browser-e share support nei — URL ta copy kore nao.");
+  }
+});
+
+/* Enter key shortcuts */
+$("promptInput").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); $("generateBtn").click(); }
+});
+$("editInput").addEventListener("keydown", e => {
+  if (e.key === "Enter"){ e.preventDefault(); $("editBtn").click(); }
+});
+</script>
+</body>
+</html>
