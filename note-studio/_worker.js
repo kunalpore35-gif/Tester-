@@ -210,24 +210,48 @@ function buildPrompt({ cls, subject, prompt, format, research, previousNote, edi
         : `\n(No Wikipedia research was found for this topic — rely only on well-established NCERT-level facts.)\n`) +
       `Return the note JSON.`;
   }
-  return SYSTEM_PROMPT + "\n\n" + user;
+  return { system: SYSTEM_PROMPT, user };
 }
 
-async function callPollinations(promptText) {
-  const url = POLLINATIONS_TEXT + encodeURIComponent(promptText);
+const MAX_TOKENS_BY_FORMAT = { detailed: 6000, short: 2500, formula: 3000, mindmap: 2500 };
+
+async function callPollinations(systemText, userText, format) {
+  const body = JSON.stringify({
+    model: "openai",
+    temperature: 0.4,
+    max_tokens: MAX_TOKENS_BY_FORMAT[format] || 6000,
+    messages: [
+      { role: "system", content: systemText },
+      { role: "user", content: userText },
+    ],
+  });
   let lastErr = "pollinations_failed";
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const r = await fetchWithTimeout(url, 60000, { headers: { Accept: "application/json" } });
+      const r = await fetchWithTimeout(POLLINATIONS_TEXT, 60000, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body,
+      });
       const t = await r.text();
+      if (/free limit reached|rate limit/i.test(t)) {
+        return { ok: false, error: "ai_rate_limited" };
+      }
       if (!r.ok) {
         lastErr = "pollinations_" + r.status;
         continue;
       }
-      if (/free limit reached|rate limit/i.test(t)) {
-        return { ok: false, error: "ai_rate_limited" };
+      // OpenAI-compatible JSON: { choices: [{ message: { content } }] }.
+      // If the reply is plain text instead, use it as-is.
+      let content = t;
+      try {
+        const j = JSON.parse(t);
+        const c = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+        if (typeof c === "string" && c.trim()) content = c;
+      } catch {
+        /* plain-text reply — use as-is */
       }
-      return { ok: true, text: t };
+      return { ok: true, text: content };
     } catch (e) {
       lastErr = String((e && e.message) || e);
     }
@@ -534,11 +558,11 @@ async function handleGenerate(request) {
 
   /* --- Edit mode --- */
   if (editInstruction && previousNote) {
-    const promptText = buildPrompt({
+    const { system, user } = buildPrompt({
       cls, subject, prompt: "", format,
       research: null, previousNote, editInstruction,
     });
-    const out = await callPollinations(promptText);
+    const out = await callPollinations(system, user, format);
     if (out.ok) {
       const note = parseNote(out.text, format);
       if (note) {
@@ -554,8 +578,8 @@ async function handleGenerate(request) {
 
   /* --- Generate mode: research first, then AI --- */
   const research = await researchTopic(topic, subject);
-  const promptText = buildPrompt({ cls, subject, prompt, format, research, previousNote: null, editInstruction: "" });
-  const out = await callPollinations(promptText);
+  const { system, user } = buildPrompt({ cls, subject, prompt, format, research, previousNote: null, editInstruction: "" });
+  const out = await callPollinations(system, user, format);
 
   if (out.ok) {
     const note = parseNote(out.text, format);
