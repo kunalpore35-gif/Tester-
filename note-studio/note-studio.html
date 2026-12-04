@@ -188,6 +188,20 @@
     overflow:hidden; font-family:'Caveat',cursive; color:var(--navy);
     font-size:clamp(15px, 2.6vw, 21px); line-height:1.32; font-weight:600;
   }
+  /* Ruled-paper lines on note pages. The template itself is plain
+     white (verified live: header + faint watermark + footer only, no
+     lines) — so the lines come from CSS. A hard-stop linear-gradient
+     tiled every 28px: html2canvas supports plain linear-gradient
+     (it does NOT support repeating-linear-gradient, so the repeat
+     comes from background-size, not the gradient). 28px matches the
+     text line-height at the default 760px page width (21px x 1.32);
+     on narrower screens the lines stay faint notebook rules. The
+     same HTML is what html2canvas turns into the PDF, so the lines
+     appear in the download too. Formal (PYQ) pages stay plain. */
+  .page:not(.formal-page) .page-inner{
+    background-image:linear-gradient(to bottom, transparent 0, transparent 27px, rgba(29,111,184,.22) 27px, rgba(29,111,184,.22) 28px);
+    background-size:100% 28px;
+  }
   .page-num{
     position:absolute; right:4.5%; bottom:2.2%; font-family:'Poppins';
     font-size:11px; color:#456; font-weight:600;
@@ -246,9 +260,12 @@
      Generated diagrams have a plain white background (the generator
      cannot return a true transparent PNG), so mix-blend-mode: multiply
      blends the white into the lined-paper page — it LOOKS transparent.
-     Real diagrams are SVGs/PNGs on white too, so the same rule applies. */
-  .blk-diagram{margin:16px auto; text-align:center; max-width:100%;}
-  .blk-diagram img{display:block; margin:0 auto; max-width:100%; border-radius:10px; border:1.5px solid #cfe0ef; background:#fff; mix-blend-mode:multiply;}
+     Real diagrams are SVGs/PNGs on white too, so the same rule applies.
+     break-inside: avoid keeps a figure + its caption together on one
+     page, and the max-height stops a tall diagram from ever being
+     taller than a page (a block taller than a page cannot be paged). */
+  .blk-diagram{margin:16px auto; text-align:center; max-width:100%; break-inside:avoid; page-break-inside:avoid;}
+  .blk-diagram img{display:block; margin:0 auto; max-width:100%; max-height:340px; width:auto; object-fit:contain; border-radius:10px; border:1.5px solid #cfe0ef; background:#fff; mix-blend-mode:multiply;}
   .blk-diagram figcaption{font-size:.85em; color:#5a7186; margin-top:6px; font-weight:700;}
   .blk-diagram-credit{font-size:.72em; color:#8aa0b5;}
   .blk-diagram-ai{display:inline-block; font-size:.72em; color:#a855f7; border:1px solid rgba(168,85,247,.5); border-radius:999px; padding:1px 8px; margin-top:3px;}
@@ -464,9 +481,13 @@
 /* =====================================================================
    Blink Note-Studio — front-end logic (v1, keyless)
    Flow: visitor prompt -> POST /api/generate (keyless backend:
-         Wikipedia research + Pollinations + live diagram API)
-         -> structured note JSON -> template pages in the white PDF viewer
-         -> Download PDF / Share / casual edits.
+         Wikipedia research + live diagram API + the exact AI prompt)
+         -> browser POSTs the prompt to Pollinations text AI from the
+         visitor's own IP -> validated note JSON merged with the
+         research note + diagrams -> template pages in the white PDF
+         viewer -> Download PDF / Share / casual edits (edit is also
+         a browser-side AI call). If the browser AI fails, the research
+         note is shown instead — never a hard error.
    While generating: the AD SLOT (#ad-slot) is shown at the top of the
    viewer with a fake progress bar. When the note is ready, the ad and
    progress hide and Download / Share / edit appear.
@@ -688,7 +709,7 @@ function blockToElement(block){
         (block.solution ? `<div class="ex-sol"><b>Solution:</b> ${block.solution}</div>` : "") + `</div>`; break;
     case "diagram": {
       const fig = document.createElement("figure"); fig.className = "blk-diagram";
-      fig.innerHTML = `<img src="${escAttr(block.url)}" alt="${escAttr(block.caption || "Diagram")}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()">` +
+      fig.innerHTML = `<img src="${escAttr(block.url)}" alt="${escAttr(block.caption || "Diagram")}" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()">` +
         (block.caption ? `<figcaption>${block.caption}</figcaption>` : "") +
         (block.credit ? `<div class="blk-diagram-credit">Source: ${block.credit}</div>` : "") +
         (block.ai ? `<div class="blk-diagram-ai">AI-generated image</div>` : "");
@@ -714,9 +735,29 @@ function blockToElement(block){
   return wrap;
 }
 
+/* Images (diagrams) must be fully loaded BEFORE pagination is
+   measured: an unloaded image measures ~0px tall, gets placed at the
+   bottom of a page, then expands on load and overflows the page —
+   the clipped diagram the 2026-12-04 browser check found (lower half
+   + caption cut off, nothing on the next page). Lazy loading made it
+   worse (off-screen staging images never load), so diagram images
+   load eagerly and pagination waits for them (5s cap). */
+function waitForImages(root){
+  const imgs = [...root.querySelectorAll("img")];
+  if (!imgs.length) return Promise.resolve();
+  return Promise.race([
+    Promise.all(imgs.map(img => img.complete ? Promise.resolve()
+      : new Promise(res => {
+          img.addEventListener("load", res, { once: true });
+          img.addEventListener("error", res, { once: true });
+        }))),
+    sleep(5000)
+  ]);
+}
+
 /* Render the full note: build blocks in a hidden staging area (same width
    as a page), render KaTeX, then flow blocks into pages that fit. */
-function renderNote(note){
+async function renderNote(note){
   currentNote = note;
   const preview = $("preview");
   preview.innerHTML = "";
@@ -745,14 +786,9 @@ function renderNote(note){
   sub.textContent = `${note.classLabel || "Class " + selectedClass} • ${note.subject || selectedSubject} • BLINK Notes`;
   staging.appendChild(sub);
 
-  // AI was busy: this note was built straight from Wikipedia research.
-  if (note.aiUnavailable){
-    const warn = document.createElement("div");
-    warn.className = "note-box";
-    warn.innerHTML = `<span class="box-label">NOTE: </span>AI busy chilo bole ei note-ta Wikipedia research theke banano` +
-      (note.researchSource ? ` (${note.researchSource})` : "") + `.`;
-    staging.appendChild(warn);
-  }
+  // (No source/attribution box is shown on the note — the note must
+  // look clean, just content. The research source stays in the API
+  // JSON only, never rendered.)
 
   (note.sections || []).forEach(sec => {
     const h = document.createElement("div");
@@ -772,7 +808,9 @@ function renderNote(note){
     });
   }
 
-  // Paginate: move blocks into pages until each page is full
+  // Paginate: wait for diagrams to load (else their height measures
+  // ~0 and they clip), then move blocks into pages until each is full
+  await waitForImages(staging);
   const pageHeightRatio = 1130 / 800;               // template aspect
   const innerHeight = pageW * pageHeightRatio * (1 - 0.095 - 0.07); // top/bottom insets
   let page = newPage(preview, preview.children.length + 1); // page 1 is the first template page (no cover page)
@@ -808,7 +846,7 @@ function newFormalPage(preview, num){
   return p;
 }
 
-function renderPyq(sheet){
+async function renderPyq(sheet){
   currentNote = sheet;
   const preview = $("preview");
   preview.innerHTML = "";
@@ -854,6 +892,9 @@ function renderPyq(sheet){
     });
   });
 
+  // Question figures must be loaded before pagination is measured
+  // (same clipping trap as diagrams in renderNote).
+  await waitForImages(staging);
   const pageHeightRatio = 1130 / 800;
   const innerHeight = pageW * pageHeightRatio * (1 - 0.095 - 0.07);
   let page = newFormalPage(preview, 1);
@@ -894,7 +935,195 @@ async function callAPI(payload){
     body: JSON.stringify(payload)
   });
   if (!res.ok) throw new Error("API " + res.status);
-  return await res.json(); // { note } or { error, message }
+  return await res.json(); // { note, aiPrompt?, cleanedTopic?, researchTitle? } or { error, message }
+}
+
+/* =====================================================================
+   BROWSER-SIDE AI — Pollinations keyless text API, from the visitor's
+   own browser (own 100/day IP quota). The Worker never calls the text
+   AI: its shared Cloudflare egress IP is capped most of the day, which
+   is why notes used to be fallback-only and edit used to 502. The
+   Worker builds the exact prompts (research facts included) and this
+   code sends them, validates the JSON and merges it with the research
+   note + diagrams. Any failure falls back to the research note —
+   never a hard error, never a wrong note. No key, no Gemini, ever.
+   ===================================================================== */
+const POLLINATIONS_TEXT = "https://text.pollinations.ai/";
+const MAX_TOKENS_BY_FORMAT = { detailed: 6000, short: 2500, formula: 3000, mindmap: 2500 };
+const MAX_OUTPUT_SECTIONS = { detailed: 12, short: 6, formula: 8, mindmap: 8 };
+const MAX_BLOCKS_PER_SECTION = 12;
+
+async function callBrowserAI(systemText, userText, format){
+  const body = JSON.stringify({
+    model: "openai",
+    temperature: 0.4,
+    max_tokens: MAX_TOKENS_BY_FORMAT[format] || 6000,
+    messages: [
+      { role: "system", content: systemText },
+      { role: "user", content: userText },
+    ],
+  });
+  let lastErr = "pollinations_failed";
+  for (let attempt = 0; attempt < 2; attempt++){
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 60000);
+      let r;
+      try {
+        r = await fetch(POLLINATIONS_TEXT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body, signal: ctrl.signal,
+        });
+      } finally { clearTimeout(timer); }
+      const t = await r.text();
+      if (/free limit reached|rate limit/i.test(t)) return { ok: false, error: "ai_rate_limited" };
+      if (!r.ok){ lastErr = "pollinations_" + r.status; continue; }
+      // OpenAI-compatible JSON: { choices: [{ message: { content } }] }.
+      // If the reply is plain text instead, use it as-is.
+      let content = t;
+      try {
+        const j = JSON.parse(t);
+        const c = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+        if (typeof c === "string" && c.trim()) content = c;
+      } catch (e) { /* plain-text reply — use as-is */ }
+      return { ok: true, text: content };
+    } catch (e) {
+      lastErr = String((e && e.message) || e);
+    }
+  }
+  return { ok: false, error: lastErr };
+}
+
+/* Clean + validate the model's JSON (same rules the Worker used to apply). */
+function parseAiNote(text, kind){
+  if (!text) return null;
+  let t = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  const start = t.indexOf("{");
+  const end = t.lastIndexOf("}");
+  if (start < 0 || end < 0) return null;
+  try {
+    const note = JSON.parse(t.slice(start, end + 1));
+    if (!note.title || !Array.isArray(note.sections)) return null;
+    const cap = MAX_OUTPUT_SECTIONS[kind] || MAX_OUTPUT_SECTIONS.detailed;
+    note.sections = note.sections.slice(0, cap).map((s) => ({
+      heading: String(s.heading || "").slice(0, 120),
+      diagram: String(s.diagram || "").slice(0, 80),
+      blocks: Array.isArray(s.blocks)
+        ? s.blocks.slice(0, MAX_BLOCKS_PER_SECTION).map((b) => {
+            const base = { type: String(b.type || "para").slice(0, 20) };
+            if (b.text != null) base.text = String(b.text).slice(0, 4000);
+            if (b.items) base.items = b.items.slice(0, 12).map((x) => String(x).slice(0, 1000));
+            if (b.latex != null) base.latex = String(b.latex).slice(0, 800);
+            if (b.caption != null) base.caption = String(b.caption).slice(0, 200);
+            if (b.title != null) base.title = String(b.title).slice(0, 120);
+            if (b.solution != null) base.solution = String(b.solution).slice(0, 4000);
+            if (b.head) base.head = b.head.slice(0, 6).map((x) => String(x).slice(0, 120));
+            if (b.rows) base.rows = b.rows.slice(0, 20).map((row) => row.slice(0, 6).map((x) => String(x).slice(0, 300)));
+            return base;
+          })
+        : [],
+    }));
+    note.title = String(note.title).slice(0, 120);
+    note.kind = kind;
+    return note;
+  } catch (e) {
+    return null;
+  }
+}
+
+/* Keep diagrams the visitor already has when editing: re-attach old
+   diagram blocks to same-heading sections that lost them. */
+function mergeOldDiagrams(oldNote, newNote){
+  if (!oldNote || !Array.isArray(oldNote.sections)) return newNote;
+  const oldByHeading = {};
+  oldNote.sections.forEach((s) => {
+    (s.blocks || []).forEach((b) => {
+      if (b.type === "diagram") oldByHeading[s.heading] = b;
+    });
+  });
+  newNote.sections.forEach((s) => {
+    const hasDiagram = (s.blocks || []).some((b) => b.type === "diagram");
+    if (!hasDiagram && oldByHeading[s.heading]) s.blocks.push(oldByHeading[s.heading]);
+  });
+  return newNote;
+}
+
+/* Put the research note's diagram blocks onto the AI-enriched note's
+   sections, in order — the AI note's own "diagram" fields are just
+   topic strings; the real blocks (real English diagram or generated
+   image, with caption + credit) live on the research note. */
+function mergeDiagramsIntoAiNote(aiNote, researchNote){
+  const diagrams = [];
+  (researchNote.sections || []).forEach((s) => {
+    (s.blocks || []).forEach((b) => { if (b.type === "diagram") diagrams.push(b); });
+  });
+  if (!aiNote.sections.length) return aiNote;
+  aiNote.sections.forEach((s) => { delete s.diagram; });
+  diagrams.forEach((d, i) => {
+    const target = aiNote.sections[Math.min(i, aiNote.sections.length - 1)];
+    if (target) target.blocks.push(d);
+  });
+  return aiNote;
+}
+
+/* Content check (mirrors the Worker): the note text must contain the
+   topic keywords — cleaned-topic words plus the research article's
+   title words (so "atom" counts for "atomic"); at least 2 must match,
+   or all of them when the topic has fewer than 2. A note that fails
+   is off-topic and must not be shown. */
+const CHECK_STOPWORDS = new Set([
+  "the", "of", "and", "for", "with", "from", "into", "that", "this",
+  "are", "was", "were", "is", "a", "an", "in", "on", "at", "to", "by",
+  "or", "as", "it", "its", "be", "via", "per", "some", "such",
+]);
+const CHECK_GENERIC = new Set([
+  "diagram", "file", "svg", "png", "jpg", "jpeg", "image", "figure",
+  "illustration", "labelled", "labeled", "en",
+]);
+function checkNormWord(w){
+  let s = String(w || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (s.length >= 5 && s.endsWith("s") && !s.endsWith("ss") && !s.endsWith("us") && !s.endsWith("is")) s = s.slice(0, -1);
+  return s;
+}
+function checkMeaningfulWords(text){
+  return String(text || "").toLowerCase().split(/[^a-z0-9]+/).map(checkNormWord)
+    .filter((w) => w.length >= 4 && !CHECK_STOPWORDS.has(w) && !CHECK_GENERIC.has(w));
+}
+function checkWordsMatch(a, b){
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
+  return false;
+}
+function collectNoteText(note){
+  const parts = [];
+  (note.sections || []).forEach((s) => {
+    if (s.heading) parts.push(s.heading);
+    (s.blocks || []).forEach((b) => {
+      if (b.text) parts.push(b.text);
+      if (b.caption) parts.push(b.caption);
+      if (b.latex) parts.push(b.latex);
+      if (b.title) parts.push(b.title);
+      if (b.solution) parts.push(b.solution);
+      if (Array.isArray(b.items)) parts.push(b.items.join(" "));
+      if (Array.isArray(b.head)) parts.push(b.head.join(" "));
+      if (Array.isArray(b.rows)) b.rows.forEach((r) => parts.push(r.join(" ")));
+    });
+  });
+  return parts.join(" ");
+}
+function noteHasTopicKeywords(note, cleanedTopic, researchTitle){
+  const keywords = new Set([
+    ...checkMeaningfulWords(cleanedTopic),
+    ...checkMeaningfulWords(researchTitle || ""),
+  ]);
+  if (!keywords.size) return false;
+  const textWords = checkMeaningfulWords(collectNoteText(note));
+  let found = 0;
+  for (const kw of keywords) {
+    if (textWords.some((xw) => checkWordsMatch(kw, xw))) found++;
+  }
+  return found >= Math.min(2, keywords.size);
 }
 
 /* Very small demo-mode edit simulator (only used when there is no backend):
@@ -938,26 +1167,51 @@ $("generateBtn").addEventListener("click", async () => {
       previousNote: null, editInstruction: null
     });
     demoMode = false;
-    await finishGenerationUI();
     if (data.error === "pyq_not_uploaded") {
+      await finishGenerationUI();
       renderEmpty(data.message || "PYQ data not uploaded yet for this chapter.");
       toast("PYQ data not uploaded yet for this chapter.");
       return;
     }
     if (data.error === "topic_not_found") {
+      await finishGenerationUI();
       renderEmpty(data.message || "Ei topic-ta khuje pelam na — aro porishkar kore topic likho.");
       toast("Topic khuje pelam na.");
       return;
     }
     if (data.error || !data.note) {
+      await finishGenerationUI();
       renderEmpty("Note banano jayni (" + (data.error || "unknown error") + "). Abar try koro.");
       toast("Note banano jayni — abar try koro.");
       return;
     }
     const note = data.note;
-    if (note.kind === "pyq") renderPyq(note); else renderNote(note);
-    if (data.aiUnavailable) toast("AI busy — Wikipedia research theke note banano hoyeche.");
-    else toast(`"${note.title}" — note ready!`);
+    if (note.kind === "pyq") {
+      await finishGenerationUI();
+      await renderPyq(note);
+      toast(`"${note.title}" — PYQ sheet ready!`);
+      return;
+    }
+    /* Browser-side AI enrichment (visitor's own IP quota): the Worker
+       returned the research note + the exact prompt. If the AI answers
+       with a valid, on-topic note, show that; otherwise show the
+       research note — same content, just without the AI extras. */
+    let shown = note;
+    if (data.aiPrompt) {
+      const ai = await callBrowserAI(data.aiPrompt.system, data.aiPrompt.user, selectedFormat);
+      if (ai.ok) {
+        const parsed = parseAiNote(ai.text, selectedFormat);
+        if (parsed && noteHasTopicKeywords(parsed, data.cleanedTopic || "", data.researchTitle || "")) {
+          parsed.classLabel = parsed.classLabel || note.classLabel;
+          parsed.subject = parsed.subject || note.subject;
+          mergeDiagramsIntoAiNote(parsed, note);
+          shown = parsed;
+        }
+      }
+    }
+    await finishGenerationUI();
+    await renderNote(shown);
+    toast(`"${shown.title}" — note ready!`);
   } catch (e) {
     // No backend (opened as a file / backend down) -> demo mode.
     // A short pause so the ad + progress can be seen, like the real flow.
@@ -968,7 +1222,7 @@ $("generateBtn").addEventListener("click", async () => {
       renderEmpty("Backend connect hoyni — PYQ sheet banano jayni. Pore abar try koro.");
       toast("Demo mode: backend connect hoyni.");
     } else {
-      renderNote(SAMPLE_NOTE);
+      await renderNote(SAMPLE_NOTE);
       toast("Demo mode: backend connect hoyni — sample note (Photoelectric Effect) dekhano hochhe.");
     }
   }
@@ -988,15 +1242,30 @@ $("editBtn").addEventListener("click", async () => {
       class: selectedClass, subject: selectedSubject, prompt: "", format: selectedFormat,
       previousNote: currentNote, editInstruction: ins
     });
-    if (data.error || !data.note) throw new Error(data.error || "edit failed");
-    const note = data.note;
+    /* Browser-side AI edit: the Worker returned only the edit prompt. */
+    if (data.error || !data.aiPrompt) throw new Error(data.error || "edit failed");
+    const ai = await callBrowserAI(data.aiPrompt.system, data.aiPrompt.user, selectedFormat);
+    if (!ai.ok) {
+      await finishGenerationUI();
+      toast("Edit hoyni — ektu pore abar try koro.");
+      return;
+    }
+    const edited = parseAiNote(ai.text, selectedFormat);
+    if (!edited || !noteHasTopicKeywords(edited, data.cleanedTopic || "", data.researchTitle || "")) {
+      await finishGenerationUI();
+      toast("Edit-ta thik hoy ni — abar try koro.");
+      return;
+    }
+    edited.classLabel = edited.classLabel || currentNote.classLabel;
+    edited.subject = edited.subject || currentNote.subject;
+    mergeOldDiagrams(currentNote, edited);
     await finishGenerationUI();
-    if (note.kind === "pyq") renderPyq(note); else renderNote(note);
+    await renderNote(edited);
     toast("Edit hoye geche! Notun version upore dekhte pachho.");
   } catch (e) {
     await sleep(1800);
     await finishGenerationUI();
-    renderNote(demoEdit(currentNote, ins));
+    await renderNote(demoEdit(currentNote, ins));
     toast("Demo mode-e simple edit apply kora holo. Backend thakle AI puropuri bujhe edit korto.");
   } finally {
     $("editBtn").disabled = false;

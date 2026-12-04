@@ -29,11 +29,16 @@ quota 429s) — this one cannot die that way.
 2. **Research-first:** the backend fetches real facts from Wikipedia
    (search + extracts, no key) and puts them into the AI prompt, so the
    note is grounded in a real source.
-3. **AI:** Pollinations keyless text API (`text.pollinations.ai`, no key)
-   returns the note as structured JSON (sections/blocks). If Pollinations
-   is busy or rate-limited, the backend builds the note directly from
-   the Wikipedia research instead — clearly labelled — so visitors still
-   get a real, accurate note.
+3. **AI (browser-side):** the backend NEVER calls the text AI — it
+   builds the exact prompt (research facts included) and returns it
+   with the research note. The VISITOR'S BROWSER then POSTs that
+   prompt to the Pollinations keyless text API from the student's own
+   IP (own 100/day quota), validates the JSON and merges it with the
+   research note + diagrams. If the browser AI is busy or
+   rate-limited, the research note is shown instead — never a hard
+   error. (The old design called the AI from the Worker; its shared
+   Cloudflare IP was capped most of the day, so notes stayed
+   fallback-only and edit 502'd.)
 4. **Diagrams:** the live BLINK diagram API
    (`blink-diagram-api.blink-diagram.workers.dev`) supplies real labelled
    diagrams from Wikimedia Commons — but only if the diagram actually
@@ -43,9 +48,16 @@ quota 429s) — this one cannot die that way.
    never a wrong one. Diagram images blend into the paper with
    `mix-blend-mode: multiply`.
 5. The page draws the note on the template, page by page — title first,
-   then content. **Edit:** the visitor types a casual instruction; the
-   current note + instruction go back to the backend, and the full edited
-   note returns.
+   then content. Faint ruled lines are drawn with CSS over the template
+   (the template image itself is plain white). Diagram figures are kept
+   whole on one page (images load before pagination is measured).
+   **Edit:** the visitor types a casual instruction; the backend returns
+   only the edit prompt, and the browser calls the AI and applies the
+   edit. **Content check:** a note's text must contain the topic's
+   keywords (title match + keyword check), or the API answers
+   topic_not_found instead of showing a wrong note. No research source
+   is shown on the note — it looks clean, just content (diagram
+   captions + licence credits stay).
 6. **Download PDF:** made in the visitor's browser from the preview, so
    the PDF looks exactly like the preview.
 
@@ -80,9 +92,16 @@ works as a normal Pages Function.
 
 ## Known limits (v1 test)
 
-- Pollinations free tier has a per-IP daily limit. When it is hit, notes
-  are built from Wikipedia research instead (labelled on the note). The
-  deployed Worker runs from Cloudflare IPs, which have their own quota.
+- Pollinations free tier has per-IP limits (text: 100/day + 1 per 45s;
+  image: 1 per 45s). The text AI runs in each visitor's own browser, so
+  one student's limit never blocks another. The Worker still verifies
+  generated-diagram URLs from its own IP, so a generated diagram may
+  sometimes be missing — never a wrong one.
+- Generated diagrams are a known weak spot: the live image model
+  (sana) often returns a photorealistic abstract image instead of a
+  clean labelled diagram, despite an explicit anti-photo prompt, and the
+  Worker cannot judge picture content — only a browser check can tell
+  whether a generated diagram really looks like a diagram.
 - No cover page: notes start straight on the inner template (page 1
   carries the note title + subject/class as a heading). The subject
   cover images are not used.

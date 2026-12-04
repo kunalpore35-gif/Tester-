@@ -24,8 +24,17 @@
         11/12", chapter numbers stripped) and the returned article title
         is VALIDATED against the cleaned topic — a mismatch means
         "topic not found", never a note from an unrelated article.
-     2. AI: Pollinations keyless text API (GET text.pollinations.ai/<prompt>,
-        no key). Prompted to return ONLY the note JSON.
+     2. AI (BROWSER-SIDE): the Worker NEVER calls an AI itself. It
+        builds the exact system/user prompts (SYSTEM_PROMPT +
+        buildPrompt, research facts included) and returns them as
+        `aiPrompt` together with the research note. The VISITOR'S
+        BROWSER then POSTs those prompts to the Pollinations keyless
+        text API from the student's own IP —
+        each student gets their own 100/day quota, so the Worker's
+        shared Cloudflare egress IP can never cap the whole site.
+        The browser validates the returned JSON and merges it with
+        the research + diagrams. If the browser AI call fails, the
+        research note is shown instead — never a hard error.
      3. DIAGRAMS: the live BLINK diagram API
         (blink-diagram-api.blink-diagram.workers.dev) — real labelled
         Wikimedia diagrams, but ONLY if the diagram actually matches the
@@ -35,14 +44,23 @@
         If that fails too, the section gets NO diagram — never a wrong one.
         Diagram images use mix-blend-mode: multiply in the CSS so their
         white background blends into the lined-paper page.
-     4. FALLBACK: if the AI is busy / rate-limited, the note is built
-        directly from the Wikipedia research (labelled as such) — the
-        visitor still gets a real, accurate note.
+     4. FALLBACK: the note is always built from the Wikipedia research
+        first, so the visitor gets a real, accurate note even if the
+        browser AI is busy / rate-limited. The research source is
+        carried in the JSON only (researchSource) — it is NEVER shown
+        on the note itself; the note must look clean, just content.
+     5. CONTENT CHECK: after assembling a note, its text must contain
+        at least 2 meaningful keywords from the cleaned topic (the
+        browser checks AI-enriched notes the same way). If it does
+        not, the API answers topic_not_found instead of showing a
+        wrong note.
 
    It receives JSON:
      { class, subject, prompt, format, previousNote, editInstruction }
    and returns:
-     { note: { title, classLabel, subject, kind, sections: [...] } }
+     { note: <research note with diagrams>, aiPrompt: { system, user } }
+   (PYQ sheets return { note: <sheet> } with no aiPrompt; edits return
+   { aiPrompt } only — the browser enriches and renders.)
    Section blocks: para | bullets | formula | note | trick | table |
    example | mistakes | diagram { url, caption, credit, ai }.
 
@@ -63,8 +81,8 @@
 
 /* ---------- External services (all keyless) ---------- */
 const WIKI_API = "https://en.wikipedia.org/w/api.php";
-const POLLINATIONS_TEXT = "https://text.pollinations.ai/";
 const DIAGRAM_API = "https://blink-diagram-api.blink-diagram.workers.dev/api/diagrams/best";
+const DIAGRAM_API_LIST = "https://blink-diagram-api.blink-diagram.workers.dev/api/diagrams";
 const PYQ_BASE = "https://blink-studynotes.pages.dev/data/pyq";
 const SITE_ORIGIN = "https://blink-studynotes.pages.dev";
 
@@ -74,8 +92,6 @@ const WIKI_UA = { "User-Agent": "BLINK-Notes-Studio/1.0 (blink-studynotes.pages.
 const MAX_PROMPT_CHARS = 500;
 const MAX_EDIT_CHARS = 300;
 const MAX_PREV_NOTE_CHARS = 60000;
-const MAX_OUTPUT_SECTIONS = { detailed: 12, short: 6, formula: 8, mindmap: 8 };
-const MAX_BLOCKS_PER_SECTION = 12;
 const MAX_DIAGRAMS_PER_NOTE = 3;
 const MAX_PYQ_PER_EXAM = 10;
 
@@ -333,7 +349,7 @@ OUTPUT: Reply with ONLY a JSON object (no markdown, no extra text):
 RULES:
 1. Cover the FULL JEE + NEET syllabus for the topic in depth, not just boards. Short sentences. Warm tutor tone; Bengali explanations in Roman script welcome, technical terms in English.
 2. Maths: ALWAYS LaTeX — $...$ inside text, "formula" blocks for key formulas. Use \\frac{a}{b} — NEVER a/b slash division.
-3. Facts must be correct for NCERT/WBCHSE at JEE/NEET level. VERIFIED facts only — if unsure of a value/fact, leave it out; never invent data, constants or exam questions. Use the RESEARCH FACTS given below as your ground truth.
+3. Use ONLY the RESEARCH FACTS given below as your ground truth — do not contradict them and do not add facts the research does not support. If the research does not cover something, OMIT it rather than inventing it. Formulas, tricks, examples and practice questions must be standard NCERT / JEE / NEET-level material you are certain about — never invent a formula, constant, trick, exam question or numerical value. If unsure of a value or fact, leave it out.
 4. Always include at least one worked "example" with full solution, one "mistakes" block (Common Mistakes), at least one verified "trick", and a few practice questions at the end.
 5. Tricks: standard, correct, well-known shortcuts only. Never invent a trick.
 6. "diagram": for sections where a labelled diagram would help a student, put a short diagram topic (e.g. "projectile motion", "human heart"). Leave it empty where no diagram is needed.
@@ -372,114 +388,69 @@ function buildPrompt({ cls, subject, prompt, format, research, previousNote, edi
   return { system: SYSTEM_PROMPT, user };
 }
 
-const MAX_TOKENS_BY_FORMAT = { detailed: 6000, short: 2500, formula: 3000, mindmap: 2500 };
-
-async function callPollinations(systemText, userText, format) {
-  const body = JSON.stringify({
-    model: "openai",
-    temperature: 0.4,
-    max_tokens: MAX_TOKENS_BY_FORMAT[format] || 6000,
-    messages: [
-      { role: "system", content: systemText },
-      { role: "user", content: userText },
-    ],
-  });
-  let lastErr = "pollinations_failed";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const r = await fetchWithTimeout(POLLINATIONS_TEXT, 60000, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body,
-      });
-      const t = await r.text();
-      if (/free limit reached|rate limit/i.test(t)) {
-        return { ok: false, error: "ai_rate_limited" };
-      }
-      if (!r.ok) {
-        lastErr = "pollinations_" + r.status;
-        continue;
-      }
-      // OpenAI-compatible JSON: { choices: [{ message: { content } }] }.
-      // If the reply is plain text instead, use it as-is.
-      let content = t;
-      try {
-        const j = JSON.parse(t);
-        const c = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-        if (typeof c === "string" && c.trim()) content = c;
-      } catch {
-        /* plain-text reply — use as-is */
-      }
-      return { ok: true, text: content };
-    } catch (e) {
-      lastErr = String((e && e.message) || e);
-    }
-  }
-  return { ok: false, error: lastErr };
-}
-
-/* ---------- Clean + validate the model's JSON ---------- */
-function parseNote(text, kind) {
-  if (!text) return null;
-  let t = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
-  const start = t.indexOf("{");
-  const end = t.lastIndexOf("}");
-  if (start < 0 || end < 0) return null;
-  try {
-    const note = JSON.parse(t.slice(start, end + 1));
-    if (!note.title || !Array.isArray(note.sections)) return null;
-    const cap = MAX_OUTPUT_SECTIONS[kind] || MAX_OUTPUT_SECTIONS.detailed;
-    note.sections = note.sections.slice(0, cap).map((s) => ({
-      heading: String(s.heading || "").slice(0, 120),
-      diagram: String(s.diagram || "").slice(0, 80),
-      blocks: Array.isArray(s.blocks)
-        ? s.blocks.slice(0, MAX_BLOCKS_PER_SECTION).map((b) => {
-            const base = { type: String(b.type || "para").slice(0, 20) };
-            if (b.text != null) base.text = String(b.text).slice(0, 4000);
-            if (b.items) base.items = b.items.slice(0, 12).map((x) => String(x).slice(0, 1000));
-            if (b.latex != null) base.latex = String(b.latex).slice(0, 800);
-            if (b.caption != null) base.caption = String(b.caption).slice(0, 200);
-            if (b.title != null) base.title = String(b.title).slice(0, 120);
-            if (b.solution != null) base.solution = String(b.solution).slice(0, 4000);
-            if (b.head) base.head = b.head.slice(0, 6).map((x) => String(x).slice(0, 120));
-            if (b.rows) base.rows = b.rows.slice(0, 20).map((row) => row.slice(0, 6).map((x) => String(x).slice(0, 300)));
-            return base;
-          })
-        : [],
-    }));
-    note.title = String(note.title).slice(0, 120);
-    note.kind = kind;
-    return note;
-  } catch {
-    return null;
-  }
-}
-
 /* =====================================================================
    DIAGRAMS — live BLINK diagram API (real labelled diagrams)
    ===================================================================== */
+/* Non-English language suffixes in Wikimedia file names. A file
+   carrying one of these is labelled in that language — never use it
+   on an English note ("Schematic-atom_de.svg" = German labels).
+   "_en" / no suffix = English or language-neutral, both fine. */
+const NON_ENGLISH_LANG_SUFFIXES = new Set([
+  "de", "fr", "es", "ru", "ja", "zh", "pt", "it", "nl", "pl", "sv",
+  "da", "fi", "no", "ko", "ar", "hi", "bn", "uk", "cs", "hu", "tr",
+  "el", "id", "vi", "th", "ms", "fa", "ro",
+]);
+
+function isEnglishDiagramTitle(title) {
+  const t = String(title || "").replace(/^File:/i, "").replace(/\.(svg|png|jpg|jpeg)$/i, "");
+  const m = t.match(/[_ \-\u2013]([a-z]{2})$/i);
+  if (!m) return true;
+  const code = m[1].toLowerCase();
+  if (code === "en") return true;
+  return !NON_ENGLISH_LANG_SUFFIXES.has(code);
+}
+
 async function fetchDiagram(topic, cleanedTopic) {
   if (!topic) return null;
+  /* The list endpoint returns every candidate with its score, so an
+     English-labelled file can be picked over a same-score German one
+     (the /best endpoint returned "Schematic-atom_de.svg" for "atom"
+     even though the _en file tied on score). */
+  let candidates = null;
   try {
     const r = await fetchWithTimeout(
-      DIAGRAM_API + "?topic=" + encodeURIComponent(topic),
+      DIAGRAM_API_LIST + "?topic=" + encodeURIComponent(topic),
       8000
     );
-    if (!r.ok) return null;
-    const d = await r.json();
-    if (!d.found || !d.best) return null;
-    const b = d.best;
-    const title = b.title || "";
-    /* Guard: the returned file must actually be about the note's topic,
-       and must be a diagram — not a poster/photo. A shared generic word
-       (e.g. "motion" in a projectile-motion file for a straight-line
-       note) is NOT a match. */
-    if (cleanedTopic) {
-      const topicWords = meaningfulWords(cleanedTopic);
-      const topicNorm = normPhrase(cleanedTopic);
-      if (!realDiagramMatches(title, topicWords, topicNorm)) return null;
+    if (r.ok) {
+      const d = await r.json();
+      if (Array.isArray(d.results)) candidates = d.results;
     }
-    if (looksLikePosterOrPhoto(title)) return null;
+  } catch {
+    /* fall through to /best */
+  }
+  if (!candidates) {
+    try {
+      const r = await fetchWithTimeout(
+        DIAGRAM_API + "?topic=" + encodeURIComponent(topic),
+        8000
+      );
+      if (!r.ok) return null;
+      const d = await r.json();
+      if (!d.found || !d.best) return null;
+      candidates = [d.best];
+    } catch {
+      return null;
+    }
+  }
+  const topicWords = cleanedTopic ? meaningfulWords(cleanedTopic) : [];
+  const topicNorm = cleanedTopic ? normPhrase(cleanedTopic) : "";
+  const sorted = candidates.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+  for (const b of sorted) {
+    const title = b.title || "";
+    if (!isEnglishDiagramTitle(title)) continue;
+    if (cleanedTopic && !realDiagramMatches(title, topicWords, topicNorm)) continue;
+    if (looksLikePosterOrPhoto(title)) continue;
     return {
       url: b.thumb_url || b.image_url,
       page: b.page_url || null,
@@ -487,24 +458,31 @@ async function fetchDiagram(topic, cleanedTopic) {
       ai: false,
       title,
     };
-  } catch {
-    return null;
   }
+  return null;
 }
 
 /* Generated diagram (Pollinations image API, keyless). The generator
    cannot return a true transparent PNG — the image has a plain white
    background, which the CSS blends into the paper with
    mix-blend-mode: multiply. The URL is verified live (GET) before it
-   is attached: if Pollinations is rate-limited, no diagram is attached. */
+   is attached: if Pollinations is rate-limited, no diagram is attached.
+   Model: "sana" — the live image catalogue lists only sana now
+   (model=flux resolves to the same sana engine; z-image answers 402
+   without a key). Prompt explicitly forbids photorealism — but the
+   Worker can only check that the URL serves an image, NOT whether
+   the picture is really a labelled diagram: the browser must confirm
+   that, and a bad generated image is a known open issue. */
 function generatedDiagramUrl(topic) {
   return (
     "https://image.pollinations.ai/prompt/" +
     encodeURIComponent(
-      "clean labelled educational diagram of " + topic +
-      ", textbook style, black lines on plain white background, neat labels, no watermark"
+      "flat vector line diagram of " + topic +
+      ", simple black line drawing on plain white background, labelled parts with thin arrows, " +
+      "clean school textbook illustration, no photograph, no photorealistic, no 3D render, " +
+      "no shading, no landscape, no people, no watermark"
     ) +
-    "?width=960&height=720&nologo=true&model=flux"
+    "?width=960&height=720&nologo=true&model=sana"
   );
 }
 
@@ -610,23 +588,6 @@ async function attachDiagrams(note, defaultTopic, cleanedTopic) {
   return note;
 }
 
-/* Keep diagrams the visitor already has when editing: re-attach old
-   diagram blocks to same-heading sections that lost them. */
-function mergeOldDiagrams(oldNote, newNote) {
-  if (!oldNote || !Array.isArray(oldNote.sections)) return newNote;
-  const oldByHeading = {};
-  oldNote.sections.forEach((s) => {
-    (s.blocks || []).forEach((b) => {
-      if (b.type === "diagram") oldByHeading[s.heading] = b;
-    });
-  });
-  newNote.sections.forEach((s) => {
-    const hasDiagram = (s.blocks || []).some((b) => b.type === "diagram");
-    if (!hasDiagram && oldByHeading[s.heading]) s.blocks.push(oldByHeading[s.heading]);
-  });
-  return newNote;
-}
-
 /* ---------- Fallback: build a real note from research only ---------- */
 function researchFallbackNote({ title, classLabel, subject, research, kind }) {
   const paras = research.extract
@@ -639,7 +600,6 @@ function researchFallbackNote({ title, classLabel, subject, research, kind }) {
     heading: "1. Overview",
     blocks: [
       { type: "para", text: intro },
-      { type: "note", text: "AI busy chilo bole ei note-ta sorasori Wikipedia research theke banano — tothyo gulo verified source theke neoa." },
     ],
   });
   const rest = paras.slice(2);
@@ -663,6 +623,45 @@ function researchFallbackNote({ title, classLabel, subject, research, kind }) {
     researchSource: "Wikipedia: " + research.title,
     sections: sections.filter((s) => s.blocks.length),
   };
+}
+
+/* ---------- Content check: the assembled note's own text must
+   contain the topic (hard rule — a note that drifts off-topic is
+   worse than no note). Keywords are the cleaned topic's meaningful
+   words plus the (already title-validated) research article's title
+   words, so "atom" counts for "atomic"; at least 2 must match, or
+   all of them when the topic has fewer than 2 (single-word topics).
+   The browser runs the same check on AI-enriched notes. ---------- */
+function collectNoteText(note) {
+  const parts = [];
+  (note.sections || []).forEach((s) => {
+    if (s.heading) parts.push(s.heading);
+    (s.blocks || []).forEach((b) => {
+      if (b.text) parts.push(b.text);
+      if (b.caption) parts.push(b.caption);
+      if (b.latex) parts.push(b.latex);
+      if (b.title) parts.push(b.title);
+      if (b.solution) parts.push(b.solution);
+      if (Array.isArray(b.items)) parts.push(b.items.join(" "));
+      if (Array.isArray(b.head)) parts.push(b.head.join(" "));
+      if (Array.isArray(b.rows)) b.rows.forEach((r) => parts.push(r.join(" ")));
+    });
+  });
+  return parts.join(" ");
+}
+
+function noteTextContainsTopic(note, cleanedTopic, researchTitle) {
+  const keywords = new Set([
+    ...meaningfulWords(cleanedTopic),
+    ...meaningfulWords(researchTitle || ""),
+  ]);
+  if (!keywords.size) return false;
+  const textWords = meaningfulWords(collectNoteText(note));
+  let found = 0;
+  for (const kw of keywords) {
+    if (textWords.some((xw) => wordsMatch(kw, xw))) found++;
+  }
+  return found >= Math.min(2, keywords.size);
 }
 
 /* =====================================================================
@@ -779,27 +778,27 @@ async function handleGenerate(request) {
   const topic = prompt || (previousNote && previousNote.title) || "study notes";
   const title = topic.slice(0, 120);
 
-  /* --- Edit mode --- */
+  /* --- Edit mode: the Worker only builds the edit prompt. The
+     visitor's browser calls the AI and applies the edit — the Worker
+     never calls any text AI. --- */
   if (editInstruction && previousNote) {
     const { system, user } = buildPrompt({
       cls, subject, prompt: "", format,
       research: null, previousNote, editInstruction,
     });
-    const out = await callPollinations(system, user, format);
-    if (out.ok) {
-      const note = parseNote(out.text, format);
-      if (note) {
-        note.classLabel = note.classLabel || ("Class " + cls);
-        note.subject = note.subject || subject;
-        mergeOldDiagrams(previousNote, note);
-        await attachDiagrams(note, null, cleanTopic(previousNote.title || ""));
-        return jsonResponse({ note });
-      }
-    }
-    return jsonResponse({ error: out.error || "bad_model_output" }, 502);
+    const researchTitle = String(previousNote.researchSource || "")
+      .replace(/^Wikipedia:\s*/i, "").slice(0, 120);
+    return jsonResponse({
+      aiPrompt: { system, user },
+      cleanedTopic: cleanTopic(previousNote.title || ""),
+      researchTitle,
+      format,
+    });
   }
 
-  /* --- Generate mode: research first, then AI --- */
+  /* --- Generate mode: research first, then hand the browser the
+     research note + the AI prompt. The browser enriches the note
+     with the AI (or shows the research note if the AI is busy). --- */
   const research = await researchTopic(topic, subject);
   if (research && research.notFound) {
     /* No Wikipedia article matches the topic — say so plainly instead
@@ -812,20 +811,10 @@ async function handleGenerate(request) {
   }
   const cleanedTopic = cleanTopic(topic);
   const { system, user } = buildPrompt({ cls, subject, prompt, format, research, previousNote: null, editInstruction: "" });
-  const out = await callPollinations(system, user, format);
 
-  if (out.ok) {
-    const note = parseNote(out.text, format);
-    if (note) {
-      note.classLabel = note.classLabel || ("Class " + cls);
-      note.subject = note.subject || subject;
-      if (research) note.researchSource = "Wikipedia: " + research.title;
-      await attachDiagrams(note, null, cleanedTopic);
-      return jsonResponse({ note });
-    }
-  }
-
-  /* --- Fallback: research-only note (AI busy / rate-limited) --- */
+  /* --- Research note (always built — the visitor gets a real note
+     even if the browser AI is busy). Its text must contain the topic
+     keywords, or the topic is treated as not found. --- */
   if (research) {
     const note = researchFallbackNote({
       title,
@@ -835,10 +824,16 @@ async function handleGenerate(request) {
       kind: format,
     });
     await attachDiagrams(note, research.title, cleanedTopic);
-    return jsonResponse({ note, aiUnavailable: true });
+    if (!noteTextContainsTopic(note, cleanedTopic, research.title)) {
+      return jsonResponse({
+        error: "topic_not_found",
+        message: "Ei topic-ta khuje pelam na — aro porishkar kore topic likho (jemon 'Atomic Structure' ba 'Motion in a Straight Line').",
+      });
+    }
+    return jsonResponse({ note, aiPrompt: { system, user }, cleanedTopic, researchTitle: research.title, aiUnavailable: true });
   }
 
-  return jsonResponse({ error: out.error || "generation_failed" }, 502);
+  return jsonResponse({ error: "generation_failed" }, 502);
 }
 
 export default {
